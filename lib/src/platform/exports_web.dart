@@ -46,8 +46,8 @@ Future<bool> chooseFolder() async {
   }
 }
 
-/// Saves [pdf] in a new folder and returns that folder's final name.
-Future<String> saveExport(String folder, String file, Uint8List pdf) async {
+/// Saves [files] in a new folder and returns that folder's final name.
+Future<String> saveExport(String folder, List<ExportFile> files) async {
   if (canChooseFolder) {
     final root = await _allowedFolder();
     final name = await freeName(folder, (n) async {
@@ -62,26 +62,31 @@ Future<String> saveExport(String folder, String file, Uint8List pdf) async {
     final own = await root
         .getDirectoryHandle(name, FileSystemGetDirectoryOptions(create: true))
         .toDart;
-    final target = await own
-        .getFileHandle(file, FileSystemGetFileOptions(create: true))
-        .toDart;
-    final writer = await target.createWritable().toDart;
-    await writer.write(pdf.toJS).toDart;
-    await writer.close().toDart;
+    for (final file in files) {
+      final target = await own
+          .getFileHandle(file.name, FileSystemGetFileOptions(create: true))
+          .toDart;
+      final writer = await target.createWritable().toDart;
+      await writer.write(file.bytes.toJS).toDart;
+      await writer.close().toDart;
+    }
     return name;
   }
 
   final names = {for (final e in await listExports()) e.folder};
   final name = await freeName(folder, (n) async => names.contains(n));
   // The list is stored apart from the files so that showing it stays quick.
-  final key = '${DateTime.now().microsecondsSinceEpoch}';
-  await _put(_files, pdf.toJS, key);
-  final entry = JSObject()
-    ..['key'] = key.toJS
-    ..['folder'] = name.toJS
-    ..['file'] = file.toJS
-    ..['saved'] = DateTime.now().millisecondsSinceEpoch.toJS;
-  await _put(_index, entry, key);
+  final now = DateTime.now();
+  for (final (i, file) in files.indexed) {
+    final key = '${now.microsecondsSinceEpoch}-$i';
+    await _put(_files, file.bytes.toJS, key);
+    final entry = JSObject()
+      ..['key'] = key.toJS
+      ..['folder'] = name.toJS
+      ..['file'] = file.name.toJS
+      ..['saved'] = now.millisecondsSinceEpoch.toJS;
+    await _put(_index, entry, key);
+  }
   // Asks the browser not to clear this when space runs low.
   unawaited(
     window.navigator.storage.persist().toDart.then((_) {}, onError: (_) {}),
@@ -90,20 +95,18 @@ Future<String> saveExport(String folder, String file, Uint8List pdf) async {
 }
 
 Future<List<SavedExport>> listExports() async {
-  final found = <SavedExport>[];
+  final found = <SavedFile>[];
   if (canChooseFolder) {
-    if (await _folder() == null) return found;
+    if (await _folder() == null) return const [];
     await for (final folder in _children(await _allowedFolder())) {
       if (folder.kind != 'directory') continue;
       await for (final file in _children(folder as FileSystemDirectoryHandle)) {
-        if (file.kind != 'file' || !file.name.toLowerCase().endsWith('.pdf')) {
-          continue;
-        }
+        if (file.kind != 'file' || ExportFormat.of(file.name) == null) continue;
         final data = await (file as FileSystemFileHandle).getFile().toDart;
         found.add(
-          SavedExport(
+          SavedFile(
             folder: folder.name,
-            file: file.name,
+            name: file.name,
             id: file,
             saved: DateTime.fromMillisecondsSinceEpoch(data.lastModified),
           ),
@@ -118,9 +121,9 @@ Future<List<SavedExport>> listExports() async {
     );
     for (final row in rows!.toDart) {
       found.add(
-        SavedExport(
+        SavedFile(
           folder: (row['folder']! as JSString).toDart,
-          file: (row['file']! as JSString).toDart,
+          name: (row['file']! as JSString).toDart,
           id: (row['key']! as JSString).toDart,
           saved: DateTime.fromMillisecondsSinceEpoch(
             (row['saved']! as JSNumber).toDartInt,
@@ -129,15 +132,20 @@ Future<List<SavedExport>> listExports() async {
       );
     }
   }
-  return SavedExport.newestFirst(found);
+  return SavedExport.from(found);
 }
 
-Future<Uint8List> readExport(SavedExport export) async {
+Future<List<ExportFile>> readExport(SavedExport export) async => [
+  for (final file in export.files)
+    ExportFile(file.name, export.format, await _read(file)),
+];
+
+Future<Uint8List> _read(SavedFile saved) async {
   if (canChooseFolder) {
-    final file = await (export.id as FileSystemFileHandle).getFile().toDart;
+    final file = await (saved.id as FileSystemFileHandle).getFile().toDart;
     return _bytes(file);
   }
-  final key = export.id as String;
+  final key = saved.id as String;
   final data = await _run<JSUint8Array>(
     _files,
     'readonly',
@@ -148,10 +156,12 @@ Future<Uint8List> readExport(SavedExport export) async {
 
 /// A page cannot open Explorer or Finder, but it can show the system's file
 /// window on that folder. Returns the file picked there.
-Future<(String, Uint8List)?> browseFolder() async {
+Future<ExportFile?> browseFolder() async {
   final type = JSObject()
-    ..['description'] = 'PDF'.toJS
-    ..['accept'] = (JSObject()..['application/pdf'] = ['.pdf'.toJS].toJS);
+    ..['description'] = 'Exports'.toJS
+    ..['accept'] = (JSObject()
+      ..['application/pdf'] = ['.pdf'.toJS].toJS
+      ..['image/png'] = ['.png'.toJS].toJS);
   final options = JSObject()
     ..['startIn'] = await _allowedFolder()
     ..['types'] = [type].toJS;
@@ -163,7 +173,11 @@ Future<(String, Uint8List)?> browseFolder() async {
         )
         .toDart;
     final file = await picked.toDart.first.getFile().toDart;
-    return (file.name, await _bytes(file));
+    return ExportFile(
+      file.name,
+      ExportFormat.of(file.name) ?? ExportFormat.pdf,
+      await _bytes(file),
+    );
   } on Object catch (e) {
     if (_cancelled(e)) return null;
     rethrow;

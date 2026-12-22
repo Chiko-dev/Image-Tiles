@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../engine/export_name.dart';
+import '../engine/layout.dart';
 import '../engine/paper.dart';
 import '../engine/source_image.dart';
 import '../platform/exports.dart' as exports;
@@ -153,15 +154,28 @@ class HomePageState extends State<HomePage> {
     final art = board.art!;
     final layout = board.layout;
     final sharpen = board.canSharpen ? board.sharpen : 0.0;
-    final name =
+    final base =
         '${_baseName(art.name)} - ${layout.cols}x${layout.rows} '
-        '${layout.sheet.paper.name}${sharpen > 0 ? ' sharpened' : ''}.pdf';
+        '${layout.sheet.paper.name}${sharpen > 0 ? ' sharpened' : ''}';
+    var format = ExportFormat.values.firstWhere(
+      (f) => f.name == _prefs.getString('format'),
+      orElse: () => ExportFormat.pdf,
+    );
     final anchor = _exportAnchor;
     await _attempt(() async {
       final sheets = layout.count == 1 ? '1 sheet' : '${layout.count} sheets';
-      final pdf = await _whileBusy(
+      final files = await _whileBusy(
         sharpen > 0 ? 'Sharpening $sheets' : 'Making $sheets',
-        () => art.export(layout, sharpen: sharpen),
+        () async {
+          try {
+            return await _makeFiles(art, layout, base, format, sharpen);
+          } on ImageProblem {
+            if (format == ExportFormat.pdf) rethrow;
+            // Some art is too large for PNG sheets here. The PDF still works.
+            format = ExportFormat.pdf;
+            return _makeFiles(art, layout, base, format, sharpen);
+          }
+        },
       );
       if (!mounted) return;
       final choice = await showPanel<ExportChoice>(
@@ -172,31 +186,61 @@ class HomePageState extends State<HomePage> {
               : '${layout.count} ${layout.sheet.paper.name} sheets',
           size: formatSize(layout.artW, layout.artH, inches: _inches),
           artName: _baseName(art.name),
+          sharpened: sharpen > 0,
+          format: format,
+          files: files,
+          make: (f) => _makeFiles(art, layout, base, f, sharpen),
         ),
       );
-      switch (choice?.action) {
+      if (choice == null) return;
+      final chosen = choice.files;
+      unawaited(_prefs.setString('format', chosen.first.format.name));
+      switch (choice.action) {
         case ExportAction.save:
-          await _save(choice!.folder, name, pdf);
+          await _save(choice.folder, chosen);
         case ExportAction.print:
-          await platform.printPdf(pdf, name, anchor);
+          await platform.printPdf(chosen.single, anchor);
         case ExportAction.share:
-          await platform.sharePdf(pdf, name, anchor);
+          await platform.shareFiles(chosen, anchor);
         case ExportAction.download:
-          platform.downloadPdf(pdf, name);
-        case null:
-          break;
+          platform.downloadPdf(chosen.single);
       }
     });
   }
 
-  Future<void> _save(String folder, String file, Uint8List pdf) async {
+  static Future<List<ExportFile>> _makeFiles(
+    Artwork art,
+    TileLayout layout,
+    String name,
+    ExportFormat format,
+    double sharpen,
+  ) async {
+    switch (format) {
+      case ExportFormat.pdf:
+        final pdf = await art.exportPdf(layout, sharpen: sharpen);
+        return [ExportFile('$name.pdf', format, pdf)];
+      case ExportFormat.png:
+        final sheets = await art.exportPngs(layout, sharpen: sharpen);
+        return [
+          for (final (i, png) in sheets.indexed)
+            ExportFile(
+              '$name - '
+              '${TileLayout.label(i % layout.cols, i ~/ layout.cols)}.png',
+              format,
+              png,
+            ),
+        ];
+    }
+  }
+
+  Future<void> _save(String folder, List<ExportFile> files) async {
     if (await exports.folderName() == null && !await exports.chooseFolder()) {
       _say('Not saved. Choose a folder for your exports first.');
       return;
     }
     final saved = await _whileBusy(
       'Saving',
-      () => exports.saveExport(folder, file, pdf),
+      () => exports.saveExport(folder, files),
     );
     _say('Saved in the folder $saved');
   }
@@ -210,18 +254,20 @@ class HomePageState extends State<HomePage> {
             final anchor = _exportAnchor;
             switch (action) {
               case SavedAction.open:
-                await platform.openPdf(exports.readExport(export));
+                await platform.openFiles(exports.readExport(export));
               case SavedAction.print:
-                final pdf = await exports.readExport(export);
-                await platform.printPdf(pdf, export.file, anchor);
+                final files = await exports.readExport(export);
+                await platform.printPdf(files.single, anchor);
               case SavedAction.share:
-                final pdf = await exports.readExport(export);
-                await platform.sharePdf(pdf, export.file, anchor);
+                final files = await exports.readExport(export);
+                await platform.shareFiles(files, anchor);
             }
           }),
           onBrowse: () => _attempt(() async {
             final picked = await exports.browseFolder();
-            if (picked != null) await platform.openPdf(Future.value(picked.$2));
+            if (picked != null) {
+              await platform.openFiles(Future.value([picked]));
+            }
           }),
         ),
       ),

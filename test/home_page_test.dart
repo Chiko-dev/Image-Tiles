@@ -223,8 +223,20 @@ void main() {
     final file = File('${dir.path}/Anna Kyiv - $day/art - 1x1 A4.pdf');
     expect(file.readAsBytesSync().take(5), '%PDF-'.codeUnits);
 
+    await t.tap(find.text('Export'));
+    await settle();
+    await t.tap(find.text('PNG images'));
+    await settle();
+    await t.enterText(find.byType(TextField), 'Bo');
+    await t.pump();
+    await t.tap(find.text('Save export'));
+    await settle();
+    final sheet = File('${dir.path}/Bo - $day/art - 1x1 A4 - A1.png');
+    expect(sheet.readAsBytesSync().skip(1).take(3), 'PNG'.codeUnits);
+
     await t.tap(find.byTooltip('Exports'));
     await settle();
+    expect(find.text('Bo - $day'), findsOneWidget);
     expect(find.text('Anna Kyiv - $day'), findsOneWidget);
     expect(find.text('Anna Kyiv - $day (2)'), findsOneWidget);
   });

@@ -54,7 +54,7 @@ void main() {
 
   Future<Uint8List> export(String name) async {
     final art = await Artwork.open(fixture(name), name);
-    final pdf = await art.export(layout);
+    final pdf = await art.exportPdf(layout);
     art.dispose();
     return pdf;
   }

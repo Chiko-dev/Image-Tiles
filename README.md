@@ -22,6 +22,9 @@ pixels. Turned up, it redraws large prints at up to 300 pixels per inch with fir
 edges. Lines keep their width and soft shading stays as it is, but it cannot add
 detail that was never drawn.
 
+Export makes one PDF, or a PNG image for each sheet. The PNGs hold the art's own
+pixels, cut exactly between two of them, and note their printed size.
+
 Every saved export gets its own folder, such as `Anna - 2026-12-24`, inside the
 export folder you pick with the button next to Export. The folder button beside
 the slider lists them. Safari cannot write to a folder, so on an iPad the website

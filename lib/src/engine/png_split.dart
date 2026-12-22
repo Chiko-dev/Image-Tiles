@@ -35,7 +35,7 @@ class PngAlphaSplitter {
   /// Returns packed colour and alpha data. Alpha is null when every pixel is
   /// opaque.
   Future<(Uint8List, Uint8List?)> run() async {
-    final color = _Batch(), alpha = _Batch();
+    final color = RowPacker(), alpha = RowPacker();
     var fill = 0, rows = 0;
     try {
       await for (final chunk in inflateParts(_src.dataChunks)) {
@@ -109,9 +109,9 @@ class PngAlphaSplitter {
   }
 }
 
-/// Gathers rows so the packer is fed large pieces instead of thousands of
+/// Packs rows. It gathers them first, so zlib gets large pieces, not thousands of
 /// small ones.
-class _Batch {
+class RowPacker {
   static const _size = 1 << 18;
 
   final _deflater = Deflater();

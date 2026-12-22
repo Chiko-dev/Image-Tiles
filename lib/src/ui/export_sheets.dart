@@ -2,6 +2,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../engine/export_name.dart';
+import '../engine/source_image.dart';
 import '../platform/exports.dart' as exports;
 import '../platform/platform.dart' as platform;
 import 'theme.dart';
@@ -32,11 +33,12 @@ enum ExportAction { save, print, share, download }
 
 /// What the user decided in the export panel.
 class ExportChoice {
-  const ExportChoice(this.action, this.folder);
+  const ExportChoice(this.action, this.folder, this.files);
   final ExportAction action;
 
   /// Name of the new folder for this export.
   final String folder;
+  final List<ExportFile> files;
 }
 
 /// Asks who the piece is for and when, then what to do with the sheets.
@@ -46,11 +48,23 @@ class ExportPanel extends StatefulWidget {
     required this.heading,
     required this.size,
     required this.artName,
+    required this.sharpened,
+    required this.format,
+    required this.files,
+    required this.make,
   });
 
   final String heading;
   final String size;
   final String artName;
+  final bool sharpened;
+
+  /// The format to start with, and its finished [files].
+  final ExportFormat format;
+  final List<ExportFile> files;
+
+  /// Called when the user switches to the other format.
+  final Future<List<ExportFile>> Function(ExportFormat format) make;
 
   @override
   State<ExportPanel> createState() => _ExportPanelState();
@@ -60,6 +74,31 @@ class _ExportPanelState extends State<ExportPanel> {
   final _client = TextEditingController();
   DateTime _date = DateUtils.dateOnly(DateTime.now());
   late final _location = exports.folderName();
+  late ExportFormat _format = widget.format;
+  late final _made = {widget.format: widget.files};
+  String? _problem;
+
+  /// Files are made here, before a button is pressed, because browsers only
+  /// allow sharing right after a tap.
+  Future<void> _choose(ExportFormat format) async {
+    setState(() {
+      _format = format;
+      _problem = null;
+    });
+    if (_made.containsKey(format)) return;
+    try {
+      final files = await widget.make(format);
+      if (mounted) setState(() => _made[format] = files);
+    } on Object catch (e) {
+      if (!mounted || _format != format) return;
+      setState(
+        () => _problem = e is ImageProblem
+            ? e.message
+            : 'The images could not be made. Close other apps or tabs and try '
+                  'again, or choose PDF.',
+      );
+    }
+  }
 
   @override
   void dispose() {
@@ -70,8 +109,10 @@ class _ExportPanelState extends State<ExportPanel> {
   String get _folder =>
       exportFolderName(_client.text, _date, art: widget.artName);
 
+  bool get _ready => _made.containsKey(_format);
+
   void _finish(ExportAction action) =>
-      Navigator.pop(context, ExportChoice(action, _folder));
+      Navigator.pop(context, ExportChoice(action, _folder, _made[_format]!));
 
   Future<void> _pickDate() async {
     final today = DateUtils.dateOnly(DateTime.now());
@@ -101,11 +142,39 @@ class _ExportPanelState extends State<ExportPanel> {
           Text(widget.heading, style: _title),
           const SizedBox(height: 6),
           Text(
-            'Prints at ${widget.size} in full original quality. If your printer '
-            'asks about size, choose 100% or Actual size, not Fit to page.',
+            'Prints at ${widget.size}, '
+            '${widget.sharpened ? 'sharpened' : 'in full original quality'}. '
+            'If your printer asks about size, choose 100% or Actual size, not Fit to page.',
             style: _note,
           ),
-          const SizedBox(height: 18),
+          const SizedBox(height: 16),
+          SegmentedButton<ExportFormat>(
+            showSelectedIcon: false,
+            style: SegmentedButton.styleFrom(
+              minimumSize: const Size(0, 48),
+              foregroundColor: Tint.text,
+              side: const BorderSide(color: Tint.line),
+            ),
+            segments: const [
+              ButtonSegment(
+                value: ExportFormat.pdf,
+                icon: Icon(Icons.picture_as_pdf_outlined),
+                label: Text('One PDF'),
+              ),
+              ButtonSegment(
+                value: ExportFormat.png,
+                icon: Icon(Icons.photo_library_outlined),
+                label: Text('PNG images'),
+              ),
+            ],
+            selected: {_format},
+            onSelectionChanged: (s) => _choose(s.single),
+          ),
+          if (_problem != null) ...[
+            const SizedBox(height: 10),
+            Text(_problem!, style: _note.copyWith(color: Tint.low)),
+          ],
+          const SizedBox(height: 16),
           TextField(
             controller: _client,
             textCapitalization: TextCapitalization.words,
@@ -145,10 +214,17 @@ class _ExportPanelState extends State<ExportPanel> {
           ),
           const SizedBox(height: 14),
           FilledButton.icon(
-            onPressed: () => _finish(ExportAction.save),
+            onPressed: _ready ? () => _finish(ExportAction.save) : null,
             style: FilledButton.styleFrom(minimumSize: const Size(0, 52)),
-            icon: const Icon(Icons.create_new_folder_outlined),
-            label: const Text('Save export'),
+            icon: _ready || _problem != null
+                ? const Icon(Icons.create_new_folder_outlined)
+                : const SizedBox.square(
+                    dimension: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2.5),
+                  ),
+            label: Text(
+              _ready || _problem != null ? 'Save export' : 'Making the images',
+            ),
           ),
           const SizedBox(height: 10),
           Wrap(
@@ -156,7 +232,7 @@ class _ExportPanelState extends State<ExportPanel> {
             runSpacing: 10,
             alignment: WrapAlignment.center,
             children: [
-              if (platform.canPrint)
+              if (platform.canPrint && _format == ExportFormat.pdf)
                 _other(ExportAction.print, Icons.print_outlined, 'Print'),
               if (platform.canShare)
                 _other(
@@ -164,7 +240,7 @@ class _ExportPanelState extends State<ExportPanel> {
                   Icons.ios_share,
                   platform.canPrint ? 'Share' : 'Print or share',
                 ),
-              if (platform.canDownload)
+              if (platform.canDownload && _format == ExportFormat.pdf)
                 _other(
                   ExportAction.download,
                   Icons.download_outlined,
@@ -179,7 +255,7 @@ class _ExportPanelState extends State<ExportPanel> {
 
   Widget _other(ExportAction action, IconData icon, String text) =>
       TextButton.icon(
-        onPressed: () => _finish(action),
+        onPressed: _ready ? () => _finish(action) : null,
         style: TextButton.styleFrom(
           foregroundColor: Tint.text,
           minimumSize: const Size(0, 48),
@@ -366,9 +442,13 @@ class _ExportsPanelState extends State<ExportsPanel> {
 
   Widget _row(SavedExport e) => ListTile(
     contentPadding: const EdgeInsets.only(left: 20, right: 8),
-    leading: const Icon(Icons.folder_outlined),
+    leading: Icon(
+      e.format == ExportFormat.pdf
+          ? Icons.picture_as_pdf_outlined
+          : Icons.photo_library_outlined,
+    ),
     title: Text(e.folder),
-    subtitle: Text(e.file, maxLines: 1, overflow: TextOverflow.ellipsis),
+    subtitle: Text(e.title, maxLines: 1, overflow: TextOverflow.ellipsis),
     onTap: () => widget.onAction(
       e,
       platform.canOpen ? SavedAction.open : SavedAction.share,
@@ -376,7 +456,7 @@ class _ExportsPanelState extends State<ExportsPanel> {
     trailing: Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        if (platform.canPrint)
+        if (platform.canPrint && e.format == ExportFormat.pdf)
           IconButton(
             tooltip: 'Print',
             onPressed: () => widget.onAction(e, SavedAction.print),

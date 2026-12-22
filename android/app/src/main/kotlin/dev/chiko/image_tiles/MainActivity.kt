@@ -185,18 +185,20 @@ class MainActivity : FlutterActivity() {
         while (name.lowercase() in taken) name = "$wanted (${n++})"
         val folder = DocumentsContract.createDocument(contentResolver, root, Document.MIME_TYPE_DIR, name)
             ?: throw IOException("No folder made")
-        val file = DocumentsContract.createDocument(
-            contentResolver, folder, "application/pdf", call.argument<String>("file")!!,
-        ) ?: throw IOException("No file made")
-        val output = contentResolver.openOutputStream(file) ?: throw IOException("No access")
-        output.use { to -> File(call.argument<String>("path")!!).inputStream().use { it.copyTo(to) } }
+        for (item in call.argument<List<Map<String, String>>>("files")!!) {
+            val file = DocumentsContract.createDocument(
+                contentResolver, folder, item.getValue("type"), item.getValue("name"),
+            ) ?: throw IOException("No file made")
+            val output = contentResolver.openOutputStream(file) ?: throw IOException("No access")
+            output.use { to -> File(item.getValue("path")).inputStream().use { it.copyTo(to) } }
+        }
         return nameOf(folder)
     }
 
     private fun listExports(): List<Map<String, Any>> {
         val tree = exportFolder() ?: return emptyList()
         return childrenOf(tree, rootOf(tree)).filter { it.type == Document.MIME_TYPE_DIR }.flatMap { folder ->
-            childrenOf(tree, folder.uri).filter { it.type == "application/pdf" }.map {
+            childrenOf(tree, folder.uri).filter { it.type == "application/pdf" || it.type == "image/png" }.map {
                 mapOf(
                     "folder" to folder.name, "file" to it.name,
                     "id" to it.uri.toString(), "saved" to it.modified,

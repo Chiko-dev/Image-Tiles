@@ -1,10 +1,7 @@
 name: Build
 
+# Paused while the website comes first. Start it by hand from the Actions tab.
 on:
-  push:
-    branches: [main]
-    paths-ignore: ['**.md', '.github/workflows/web.yml']
-  pull_request:
   workflow_dispatch:
 
 permissions:

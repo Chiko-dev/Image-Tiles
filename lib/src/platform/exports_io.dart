@@ -31,21 +31,27 @@ String get folderHint => canChooseFolder
 Future<bool> chooseFolder() async =>
     await _channel.invokeMethod<String>('chooseFolder') != null;
 
-/// Saves [pdf] in a new folder and returns that folder's final name.
-Future<String> saveExport(String folder, String file, Uint8List pdf) async {
+/// Saves [files] in a new folder and returns that folder's final name.
+Future<String> saveExport(String folder, List<ExportFile> files) async {
   if (canChooseFolder) {
-    final temp = File(
-      '${(await getTemporaryDirectory()).path}/${DateTime.now().microsecondsSinceEpoch}',
-    );
-    await temp.writeAsBytes(pdf, flush: true);
+    final temp = await (await getTemporaryDirectory()).createTemp('export');
     try {
+      for (final (i, file) in files.indexed) {
+        await File('${temp.path}/$i').writeAsBytes(file.bytes, flush: true);
+      }
       return (await _channel.invokeMethod<String>('saveExport', {
         'folder': folder,
-        'file': file,
-        'path': temp.path,
+        'files': [
+          for (final (i, file) in files.indexed)
+            {
+              'name': file.name,
+              'type': file.format.mime,
+              'path': '${temp.path}/$i',
+            },
+        ],
       }))!;
     } finally {
-      await temp.delete();
+      await temp.delete(recursive: true);
     }
   }
   final root = await _ownFolder();
@@ -54,21 +60,24 @@ Future<String> saveExport(String folder, String file, Uint8List pdf) async {
     (n) => Directory('${root.path}/$n').exists(),
   );
   await Directory('${root.path}/$name').create(recursive: true);
-  await File('${root.path}/$name/$file').writeAsBytes(pdf, flush: true);
+  for (final file in files) {
+    await File('${root.path}/$name/${file.name}')
+        .writeAsBytes(file.bytes, flush: true);
+  }
   return name;
 }
 
 Future<List<SavedExport>> listExports() async {
-  final found = <SavedExport>[];
+  final found = <SavedFile>[];
   if (canChooseFolder) {
     final rows = await _channel.invokeListMethod<Map<Object?, Object?>>(
       'listExports',
     );
     for (final row in rows ?? const <Map<Object?, Object?>>[]) {
       found.add(
-        SavedExport(
+        SavedFile(
           folder: row['folder']! as String,
-          file: row['file']! as String,
+          name: row['file']! as String,
           id: row['id']!,
           saved: DateTime.fromMillisecondsSinceEpoch(row['saved']! as int),
         ),
@@ -76,17 +85,15 @@ Future<List<SavedExport>> listExports() async {
     }
   } else {
     final root = await _ownFolder();
-    if (!await root.exists()) return found;
+    if (!await root.exists()) return const [];
     await for (final folder in root.list()) {
       if (folder is! Directory) continue;
       await for (final file in folder.list()) {
-        if (file is! File || !file.path.toLowerCase().endsWith('.pdf')) {
-          continue;
-        }
+        if (file is! File) continue;
         found.add(
-          SavedExport(
+          SavedFile(
             folder: folder.path.split('/').last,
-            file: file.path.split('/').last,
+            name: file.path.split('/').last,
             id: file.path,
             saved: (await file.stat()).modified,
           ),
@@ -94,13 +101,18 @@ Future<List<SavedExport>> listExports() async {
       }
     }
   }
-  return SavedExport.newestFirst(found);
+  return SavedExport.from(found);
 }
 
-Future<Uint8List> readExport(SavedExport export) async {
-  if (!canChooseFolder) return File(export.id as String).readAsBytes();
+Future<List<ExportFile>> readExport(SavedExport export) async => [
+  for (final file in export.files)
+    ExportFile(file.name, export.format, await _read(file)),
+];
+
+Future<Uint8List> _read(SavedFile file) async {
+  if (!canChooseFolder) return File(file.id as String).readAsBytes();
   final path = await _channel.invokeMethod<String>('readExport', {
-    'id': export.id,
+    'id': file.id,
   });
   final copy = File(path!);
   final bytes = await copy.readAsBytes();
@@ -109,7 +121,7 @@ Future<Uint8List> readExport(SavedExport export) async {
 }
 
 /// Shows the folder in the device's file manager.
-Future<(String, Uint8List)?> browseFolder() async {
+Future<ExportFile?> browseFolder() async {
   await _channel.invokeMethod<void>('openFolder');
   return null;
 }

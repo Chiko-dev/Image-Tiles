@@ -9,7 +9,9 @@ import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 
 import '../engine/layout.dart';
+import '../engine/export_name.dart';
 import '../engine/pdf_export.dart';
+import '../engine/png_tiles.dart';
 import '../engine/source_image.dart';
 
 const _channel = MethodChannel('image_tiles/native');
@@ -20,10 +22,10 @@ const hasSeparatePhotoPicker = true;
 /// Whether [printPdf] works.
 const canPrint = true;
 
-/// Whether [sharePdf] works.
+/// Whether [shareFiles] works.
 bool get canShare => true;
 
-/// Whether [openPdf] works.
+/// Whether [openFiles] works.
 const canOpen = false;
 
 /// Whether to offer [downloadPdf].
@@ -103,12 +105,27 @@ Future<Uint8List> makePdf(
   ),
 );
 
+/// Cuts the art into one PNG per sheet.
+Future<List<Uint8List>> makePngs(
+  TileLayout layout,
+  PngSource? source,
+  DecodedPixels? decoded,
+  double sharpen,
+) => Isolate.run(
+  () => exportPngs(
+    layout: layout,
+    source: source,
+    decoded: decoded,
+    sharpen: sharpen,
+  ),
+);
+
 /// Opens the system print dialog with the finished file, unchanged.
-Future<void> printPdf(Uint8List pdf, String name, Rect anchor) async {
-  final file = await _temporaryPdf(pdf, name);
+Future<void> printPdf(ExportFile pdf, Rect anchor) async {
+  final file = (await _temporary([pdf])).single;
   await _channel.invokeMethod<void>('print', {
     'path': file.path,
-    'name': name,
+    'name': pdf.name,
     'x': anchor.left,
     'y': anchor.top,
     'w': anchor.width,
@@ -116,27 +133,34 @@ Future<void> printPdf(Uint8List pdf, String name, Rect anchor) async {
   });
 }
 
-Future<void> sharePdf(Uint8List pdf, String name, Rect anchor) async {
-  final file = await _temporaryPdf(pdf, name);
+Future<void> shareFiles(List<ExportFile> files, Rect anchor) async {
+  final copies = await _temporary(files);
   await SharePlus.instance.share(
     ShareParams(
-      files: [XFile(file.path, mimeType: 'application/pdf')],
+      files: [
+        for (final (i, file) in copies.indexed)
+          XFile(file.path, mimeType: files[i].format.mime),
+      ],
       sharePositionOrigin: anchor,
     ),
   );
 }
 
-void downloadPdf(Uint8List pdf, String name) =>
+void downloadPdf(ExportFile pdf) =>
     throw UnsupportedError('Only used in a browser');
 
-Future<void> openPdf(Future<Uint8List> pdf) =>
+Future<void> openFiles(Future<List<ExportFile>> files) =>
     throw UnsupportedError('Only used in a browser');
 
-Future<File> _temporaryPdf(Uint8List pdf, String name) async {
+Future<List<File>> _temporary(List<ExportFile> files) async {
   final dir = Directory('${(await getTemporaryDirectory()).path}/sheets');
   if (dir.existsSync()) await dir.delete(recursive: true);
   await dir.create(recursive: true);
-  return File('${dir.path}/$name').writeAsBytes(pdf, flush: true);
+  return [
+    for (final file in files)
+      await File('${dir.path}/${file.name}')
+          .writeAsBytes(file.bytes, flush: true),
+  ];
 }
 
 /// Calls [onImage] with every image sent here from another app, including the

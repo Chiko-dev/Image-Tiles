@@ -64,13 +64,41 @@ class Artwork {
 
   /// Makes the PDF with one page per sheet. With [sharpen] at 0, or when the
   /// art has enough pixels for this size, it holds the original pixels.
-  Future<Uint8List> export(TileLayout layout, {double sharpen = 0}) async {
-    final redraw =
-        sharpen > 0 && sharpenFactor(pixelW, pixelH, layout.artW) != null;
+  Future<Uint8List> exportPdf(TileLayout layout, {double sharpen = 0}) async {
+    final redraw = _redraws(layout, sharpen);
     if (_source != null && !redraw) {
       return platform.makePdf(layout, _source, null, 0);
     }
-    final tooLarge = redraw && _source != null ? _tooLargeToSharpen : _tooLarge;
+    final pixels = await _decode(
+      redraw && _source != null ? _tooLargeToSharpen : _tooLarge,
+    );
+    return platform.makePdf(layout, null, pixels, redraw ? sharpen : 0);
+  }
+
+  /// Makes one PNG per sheet, from A1 row by row, with the same promise.
+  Future<List<Uint8List>> exportPngs(
+    TileLayout layout, {
+    double sharpen = 0,
+  }) async {
+    final redraw = _redraws(layout, sharpen);
+    final source = _source;
+    if (source is PngSource && !redraw) {
+      return platform.makePngs(layout, source, null, 0);
+    }
+    final pixels = await _decode(
+      source == null
+          ? _tooLarge
+          : redraw
+          ? _tooLargeToSharpen
+          : _tooLargeForPng,
+    );
+    return platform.makePngs(layout, null, pixels, redraw ? sharpen : 0);
+  }
+
+  bool _redraws(TileLayout layout, double sharpen) =>
+      sharpen > 0 && sharpenFactor(pixelW, pixelH, layout.artW) != null;
+
+  Future<DecodedPixels> _decode(String tooLarge) async {
     final DecodedPixels pixels;
     try {
       pixels = await platform.decodeFull(_bytes);
@@ -81,7 +109,7 @@ class Artwork {
     if (pixels.width != pixelW || pixels.height != pixelH) {
       throw ImageProblem(tooLarge);
     }
-    return platform.makePdf(layout, null, pixels, redraw ? sharpen : 0);
+    return pixels;
   }
 
   /// The square with the most line work in it, for a close-up.
@@ -163,6 +191,9 @@ class Artwork {
 
   static const _tooLargeToSharpen =
       'This image is too large to sharpen on this device. Slide Sharpen to Off to export the original.';
+
+  static const _tooLargeForPng =
+      'This image is too large to cut into PNG images on this device. Choose PDF instead.';
 
   static const _tooLarge =
       'This image is too large in its current format. Export it as PNG or JPEG and try again.';

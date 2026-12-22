@@ -104,8 +104,8 @@ void main() {
     );
     final bytes = File('test/fixtures/sideways.jpg').readAsBytesSync();
     final art = await Artwork.open(bytes, 'sideways.jpg');
-    final off = latin1.decode(await art.export(layout));
-    final on = latin1.decode(await art.export(layout, sharpen: 0.5));
+    final off = latin1.decode(await art.exportPdf(layout));
+    final on = latin1.decode(await art.exportPdf(layout, sharpen: 0.5));
     expect(off, contains('/DCTDecode'));
     expect(on, isNot(contains('/DCTDecode')));
     expect(on, contains('/Width ${art.pixelW * 4} /Height ${art.pixelH * 4} '));

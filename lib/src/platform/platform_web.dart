@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:js_interop';
 import 'dart:math' as math;
 import 'dart:typed_data';
@@ -8,7 +9,9 @@ import 'package:file_picker/file_picker.dart';
 import 'package:web/web.dart';
 
 import '../engine/layout.dart';
+import '../engine/export_name.dart';
 import '../engine/pdf_export.dart';
+import '../engine/png_tiles.dart';
 import '../engine/source_image.dart';
 
 /// The browser shows its own menu with the photo library and files.
@@ -20,13 +23,15 @@ const canPrint = false;
 
 bool get canShare {
   try {
-    return window.navigator.canShare(_shareData(Uint8List(1), 'test.pdf'));
+    return window.navigator.canShare(
+      _shareData([ExportFile('test.pdf', ExportFormat.pdf, Uint8List(1))]),
+    );
   } on Object {
     return false;
   }
 }
 
-/// Whether [openPdf] works.
+/// Whether [openFiles] works.
 const canOpen = true;
 
 /// Whether to offer [downloadPdf]. The share menu can already save files.
@@ -124,12 +129,36 @@ Future<Uint8List> makePdf(
   );
 }
 
-Future<void> printPdf(Uint8List pdf, String name, ui.Rect anchor) =>
+/// Cuts the art into one PNG per sheet.
+Future<List<Uint8List>> makePngs(
+  TileLayout layout,
+  PngSource? source,
+  DecodedPixels? decoded,
+  double sharpen,
+) async {
+  await Future<void>.delayed(const Duration(milliseconds: 60));
+  return exportPngs(
+    layout: layout,
+    source: source,
+    decoded: decoded,
+    sharpen: sharpen,
+  );
+}
+
+Future<void> printPdf(ExportFile pdf, ui.Rect anchor) =>
     throw UnsupportedError('Not available in a browser');
 
-Future<void> sharePdf(Uint8List pdf, String name, ui.Rect anchor) async {
+Future<void> shareFiles(List<ExportFile> files, ui.Rect anchor) async {
+  final data = _shareData(files);
+  // Chrome only takes ten files at a time.
+  if (!window.navigator.canShare(data)) {
+    throw const ImageProblem(
+      'This browser cannot share that many images at once. Save the export '
+      'instead.',
+    );
+  }
   try {
-    await window.navigator.share(_shareData(pdf, name)).toDart;
+    await window.navigator.share(data).toDart;
   } on Object catch (e) {
     // Closing the share menu is reported as an error too.
     if ('$e'.contains('AbortError')) return;
@@ -137,25 +166,31 @@ Future<void> sharePdf(Uint8List pdf, String name, ui.Rect anchor) async {
   }
 }
 
-ShareData _shareData(Uint8List pdf, String name) => ShareData(
+ShareData _shareData(List<ExportFile> files) => ShareData(
   files: [
-    File([pdf.toJS].toJS, name, FilePropertyBag(type: 'application/pdf')),
+    for (final file in files)
+      File(
+        [file.bytes.toJS].toJS,
+        file.name,
+        FilePropertyBag(type: file.format.mime),
+      ),
   ].toJS,
 );
 
 /// Starts a download. The browser shows its own progress.
-void downloadPdf(Uint8List pdf, String name) {
+void downloadPdf(ExportFile pdf) {
   final link = document.createElement('a') as HTMLAnchorElement
-    ..href = _temporaryUrl(pdf)
-    ..download = name;
+    ..href = _temporaryUrl(pdf.bytes, pdf.format.mime)
+    ..download = pdf.name;
   document.body!.append(link);
   link
     ..click()
     ..remove();
 }
 
-/// Shows a PDF in a new tab, where the browser can print it.
-Future<void> openPdf(Future<Uint8List> pdf) async {
+/// Shows an export in a new tab: a PDF, which the browser can print, or a page
+/// with every PNG sheet.
+Future<void> openFiles(Future<List<ExportFile>> files) async {
   // Opened before the file is read: browsers block tabs that come later.
   final tab = window.open('', '_blank');
   if (tab == null) {
@@ -164,16 +199,42 @@ Future<void> openPdf(Future<Uint8List> pdf) async {
     );
   }
   try {
-    tab.location.href = _temporaryUrl(await pdf);
+    final ready = await files;
+    tab.location.href = ready.length == 1
+        ? _temporaryUrl(ready.single.bytes, ready.single.format.mime)
+        : _temporaryUrl(utf8.encode(_gallery(ready)), 'text/html');
   } on Object {
     tab.close();
     rethrow;
   }
 }
 
-String _temporaryUrl(Uint8List pdf) {
+String _gallery(List<ExportFile> files) {
+  const escape = HtmlEscape();
+  final page = StringBuffer(
+    '<!doctype html><meta charset="utf-8">'
+    '<meta name="viewport" content="width=device-width">'
+    '<title>Sheets</title><style>'
+    'body{margin:0;padding:24px;background:#0e0e10;color:#f4f4f5;'
+    'font:15px system-ui;display:grid;gap:24px;'
+    'grid-template-columns:repeat(auto-fill,minmax(260px,1fr))}'
+    'figure{margin:0}img{width:100%;display:block;background:#fff}'
+    'figcaption{padding-top:8px}</style>',
+  );
+  for (final file in files) {
+    final url = _temporaryUrl(file.bytes, file.format.mime);
+    final name = escape.convert(file.name);
+    page.write(
+      '<figure><a href="$url"><img src="$url" alt="$name"></a>'
+      '<figcaption>$name</figcaption></figure>',
+    );
+  }
+  return page.toString();
+}
+
+String _temporaryUrl(Uint8List data, String type) {
   final url = URL.createObjectURL(
-    Blob([pdf.toJS].toJS, BlobPropertyBag(type: 'application/pdf')),
+    Blob([data.toJS].toJS, BlobPropertyBag(type: type)),
   );
   // Long enough for a slow "Allow download?" question.
   Future<void>.delayed(

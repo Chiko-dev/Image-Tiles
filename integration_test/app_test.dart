@@ -60,7 +60,7 @@ void main() {
     final TileLayout layout = home.board.layout;
     expect(layout.count, greaterThanOrEqualTo(9));
 
-    final text = latin1.decode(await home.board.art!.export(layout));
+    final text = latin1.decode(await home.board.art!.exportPdf(layout));
     expect('/Type /Page '.allMatches(text).length, layout.count);
     expect(text, contains('/Width $w /Height $h /ColorSpace'));
     // Leave the result on screen for the screenshot taken by CI.

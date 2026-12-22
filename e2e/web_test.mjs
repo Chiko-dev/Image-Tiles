@@ -4,7 +4,7 @@
 //   flutter build web --release --base-href /Image-Tiles/
 //   node e2e/web_test.mjs [chromium|webkit] [screenshot folder]
 import { createServer } from 'node:http';
-import { readFile, mkdir } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { extname, join } from 'node:path';
 import { deflateSync, inflateSync, crc32 } from 'node:zlib';
 import assert from 'node:assert/strict';
@@ -109,17 +109,20 @@ async function openImage(name, buffer) {
 }
 
 /** Saves for a client and reads the result back from where the page put it. */
-async function save(client) {
+async function save(client, format = 'One PDF') {
   await button('Export').click();
   await button('Save export').waitFor({ timeout: 60000 });
   await page.waitForTimeout(500);
+  await page.locator('flt-semantics', { hasText: new RegExp(`^${format}$`) }).or(page.locator(`[aria-label="${format}"]`)).last().click();
+  await button('Save export').waitFor({ timeout: 60000 });
   await page.getByRole('textbox', { name: 'Client name' }).click();
   await page.waitForTimeout(600); // The field needs a moment to take the keyboard.
   await page.keyboard.type(client);
   await page.waitForTimeout(300);
   await shot(`export-${client}`);
   await button('Save export').click();
-  await page.waitForTimeout(3000);
+  await page.getByText(`Saved in the folder ${client}`).or(page.locator(`[aria-label*="Saved in the folder ${client}"]`)).first().waitFor({ state: 'attached', timeout: 60000 });
+  await page.waitForTimeout(1500);
   const saved = await page.evaluate(async (client) => {
     const text = (bytes) => { let s = ''; for (let i = 0; i < bytes.length; i += 32768) s += String.fromCharCode(...bytes.subarray(i, i + 32768)); return btoa(s); };
     const found = [];
@@ -201,6 +204,18 @@ try {
 
   assert.equal((await save('Anna')).length, 2, 'a second export gets its own folder');
 
+  const sheets = await save('Dana', 'PNG images');
+  assert.equal(sheets.length, pages, 'one PNG per sheet');
+  assert.ok(sheets.some((s) => /^back piece - \d+x\d+ A4 - A1\.png$/.test(s.file)), sheets[0].file);
+  await writeFile(`${shots}/original.png`, png);
+  for (const s of sheets) {
+    await writeFile(`${shots}/${engine} ${s.file}`, s.pdf);
+    // The browser refuses to decode a file with any damage in it.
+    const width = await page.evaluate(async (b) => (await createImageBitmap(await (await fetch(b)).blob())).width, `data:image/png;base64,${s.pdf.toString('base64')}`).catch(() => 0);
+    assert.equal(width, s.pdf.readUInt32BE(16), `${s.file} does not open`);
+  }
+  console.log(`PNG sheets: ${sheets.length} files saved together`);
+
   const strength = await page.locator('[aria-label*="Sharpen"], input[aria-label*="Sharpen"]').first().boundingBox();
   const y = strength.y + strength.height / 2;
   await page.mouse.move(strength.x + strength.width * 0.1, y);
@@ -225,6 +240,7 @@ try {
   await button('Exports').click();
   await page.waitForTimeout(1500);
   await shot('4-exports');
+  await page.getByRole('button', { name: /Dana - [^]*PNG images/ }).first().waitFor({ timeout: 5000 });
   const list = await page.getByRole('button', { name: /Anna - .*back piece/ }).count();
   assert.equal(list, 2, `expected 2 exports in the list, got ${list}`);
   const tab = context.waitForEvent('page');
