@@ -8,6 +8,7 @@ import '../engine/pdf_export.dart';
 import '../engine/png_tiles.dart' show keepsPixels;
 import '../engine/sharpen.dart';
 import '../engine/source_image.dart';
+import '../engine/stencil.dart' show StencilStyle;
 import '../platform/platform.dart' as platform;
 
 /// A small square of original pixels, as straight RGBA.
@@ -103,9 +104,10 @@ class Artwork {
     return platform.makePngs(layout, null, pixels, redraw ? sharpen : 0);
   }
 
-  /// The same picture as a stencil, pixel for pixel.
-  Future<Artwork> toStencil() async => open(
-    await platform.makeStencil(await _decode(_tooLargeForStencil)),
+  /// The same picture as a stencil. It may have more pixels, but always the same
+  /// shape.
+  Future<Artwork> toStencil(StencilStyle style) async => open(
+    await platform.makeStencil(await _decode(_tooLargeForStencil), style),
     name,
   );
 

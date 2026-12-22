@@ -271,15 +271,21 @@ try {
   assert.ok(pdfImages(second.pdf)[0].data.equals(jpeg), 'JPEG bytes changed');
   console.log('JPEG: bytes identical after scrolling to more sheets');
   const stencil = page.getByRole('button', { name: 'Stencil' }).first();
-  const working = page.getByText(/^(Making the stencil|Back to the original)$/).first();
+  // Nothing can be pressed while the stencil is being made.
+  const ready = async () => { await page.waitForTimeout(500); await button('Export').click({ trial: true, timeout: 60000 }); };
   await stencil.click();
-  await page.waitForTimeout(500);
-  await working.waitFor({ state: 'detached', timeout: 60000 });
+  await ready();
   await page.waitForTimeout(800);
   await shot('7-stencil');
   const [third] = await save('Eva');
   assert.match(third.file, / stencil\.pdf$/);
   assert.match(pdfImages(third.pdf)[0].dict, /DeviceGray/);
+  await page.getByText('Lines', { exact: true }).or(page.getByRole('button', { name: 'Lines' })).last().click();
+  await ready();
+  await page.waitForTimeout(800);
+  await shot('8-lines');
+  const [drawn] = await save('Gus');
+  assert.ok(Number(/\/Width (\d+)/.exec(pdfImages(drawn.pdf)[0].dict)[1]) > Number(/\/Width (\d+)/.exec(pdfImages(third.pdf)[0].dict)[1]), 'lines were not drawn');
   await stencil.click();
   await page.waitForTimeout(1500);
   const [fourth] = await save('Finn');

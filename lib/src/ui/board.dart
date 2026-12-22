@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import '../engine/layout.dart';
 import '../engine/paper.dart';
 import '../engine/sharpen.dart';
+import '../engine/stencil.dart' show StencilStyle;
 import 'artwork.dart';
 
 /// What the user is arranging: the paper, the artwork and its printed size.
@@ -12,8 +13,11 @@ class Board extends ChangeNotifier {
   Board(this._sheet);
 
   Sheet _sheet;
-  Artwork? _original, _stencil;
-  bool _showsStencil = false;
+  Artwork? _original;
+
+  // Kept, so that switching back and forth takes no time.
+  final _stencils = <StencilStyle, Artwork>{};
+  StencilStyle? _stencil;
   GridPlan? _plan;
   double _artW = 0;
 
@@ -35,9 +39,10 @@ class Board extends ChangeNotifier {
 
   /// What is on the sheets: the opened picture, or its stencil.
   Artwork? get art => _art;
-  Artwork? get _art => _showsStencil ? _stencil : _original;
+  Artwork? get _art => _stencil == null ? _original : _stencils[_stencil];
 
-  bool get showsStencil => _showsStencil;
+  /// Null while the opened picture itself is shown.
+  StencilStyle? get stencil => _stencil;
   GridPlan? get plan => _plan;
   double get artW => _artW;
   double get artH => _art == null ? 0 : _artW / _art!.aspect;
@@ -99,10 +104,10 @@ class Board extends ChangeNotifier {
   );
 
   void setArt(Artwork art) {
-    final old = [_original, _stencil];
+    final old = [_original, ..._stencils.values];
+    _stencils.clear();
     _original = art;
     _stencil = null;
-    _showsStencil = false;
     _angle = 0;
     final b = _drawing(1);
     _sheet = _sheet.copyWith(landscape: b.right - b.left > b.bottom - b.top);
@@ -115,19 +120,19 @@ class Board extends ChangeNotifier {
     }
   }
 
-  /// Switches between the opened picture and its stencil. The printed size and
+  /// Switches to a stencil of the opened picture, or with null back to it. The printed size and
   /// the angle stay as they are.
-  Future<void> setStencil(bool on) async {
+  Future<void> setStencil(StencilStyle? style) async {
     final original = _original;
-    if (original == null || on == _showsStencil) return;
-    if (on && _stencil == null) {
-      final made = await original.toStencil();
+    if (original == null || style == _stencil) return;
+    if (style != null && !_stencils.containsKey(style)) {
+      final made = await original.toStencil(style);
       if (original != _original) return made.dispose();
-      _stencil = made;
+      _stencils[style] = made;
     }
     final (x, y) = (artDx, artDy);
     final (middleX, middleY) = (_dx == 0, _dy == 0);
-    _showsStencil = on;
+    _stencil = style;
     _plan = _newPlan();
     _artW = _plan!.snapW(boxW) / _boxPerW;
     // The picture stays in place, unless its drawing was in the middle.
@@ -289,7 +294,9 @@ class Board extends ChangeNotifier {
   @override
   void dispose() {
     _original?.dispose();
-    _stencil?.dispose();
+    for (final s in _stencils.values) {
+      s.dispose();
+    }
     super.dispose();
   }
 }

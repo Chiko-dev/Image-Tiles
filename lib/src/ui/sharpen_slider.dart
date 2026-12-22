@@ -45,13 +45,17 @@ class SharpenSlider extends StatelessWidget {
           ),
         ),
         ConstrainedBox(
-          constraints: const BoxConstraints(minWidth: 36),
-          child: Text(
-            status,
-            textAlign: TextAlign.right,
-            style: TextStyle(
-              color: usable && value > 0 ? Tint.accent : Tint.muted,
-              fontFeatures: const [FontFeature.tabularFigures()],
+          constraints: const BoxConstraints(minWidth: 36, maxWidth: 84),
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerRight,
+            child: Text(
+              status,
+              textAlign: TextAlign.right,
+              style: TextStyle(
+                color: usable && value > 0 ? Tint.accent : Tint.muted,
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
             ),
           ),
         ),

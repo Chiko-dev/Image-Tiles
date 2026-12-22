@@ -14,6 +14,7 @@ import '../engine/pdf_export.dart';
 import '../engine/png_tiles.dart';
 import '../engine/source_image.dart';
 import '../engine/stencil.dart' as engine;
+import '../engine/stencil.dart' show StencilStyle;
 
 /// The browser shows its own menu with the photo library and files.
 const hasSeparatePhotoPicker = false;
@@ -147,9 +148,9 @@ Future<List<Uint8List>> makePngs(
 }
 
 /// Turns the art into a stencil, as a PNG file.
-Future<Uint8List> makeStencil(DecodedPixels pixels) async {
+Future<Uint8List> makeStencil(DecodedPixels pixels, StencilStyle style) async {
   await Future<void>.delayed(const Duration(milliseconds: 60));
-  return engine.makeStencil(pixels);
+  return engine.makeStencil(pixels, style);
 }
 
 Future<void> printPdf(ExportFile pdf, ui.Rect anchor) =>

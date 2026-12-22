@@ -10,6 +10,7 @@ import '../engine/layout.dart';
 import '../engine/paper.dart';
 import '../engine/png_tiles.dart' show keepsPixels;
 import '../engine/source_image.dart';
+import '../engine/stencil.dart' show StencilStyle;
 import '../platform/exports.dart' as exports;
 import '../platform/platform.dart' as platform;
 import 'artwork.dart';
@@ -131,11 +132,17 @@ class HomePageState extends State<HomePage> {
     setState(() => _teaching = false);
   }
 
-  Future<void> _toggleStencil() => _attempt(() async {
-    final on = !board.showsStencil;
+  /// The style that the switch turns on: the one used last.
+  StencilStyle get _style => StencilStyle.values.firstWhere(
+    (s) => s.name == _prefs.getString('stencil'),
+    orElse: () => StencilStyle.texture,
+  );
+
+  Future<void> _setStencil(StencilStyle? style) => _attempt(() async {
+    if (style != null) unawaited(_prefs.setString('stencil', style.name));
     await _whileBusy(
-      on ? 'Making the stencil' : 'Back to the original',
-      () => board.setStencil(on),
+      style != null ? 'Making the stencil' : 'Back to the original',
+      () => board.setStencil(style),
     );
   });
 
@@ -166,7 +173,7 @@ class HomePageState extends State<HomePage> {
     final sharpen = board.canSharpen ? board.sharpen : 0.0;
     final base =
         '${_baseName(art.name)} - ${layout.cols}x${layout.rows} '
-        '${layout.sheet.paper.name}${board.showsStencil ? ' stencil' : ''}'
+        '${layout.sheet.paper.name}${board.stencil != null ? ' stencil' : ''}'
         '${sharpen > 0 ? ' sharpened' : ''}';
     var format = ExportFormat.values.firstWhere(
       (f) => f.name == _prefs.getString('format'),
@@ -201,7 +208,7 @@ class HomePageState extends State<HomePage> {
             inches: _inches,
           ),
           artName: _baseName(art.name),
-          stencil: board.showsStencil,
+          stencil: board.stencil != null,
           sharpened: sharpen > 0,
           exactPng: keepsPixels(layout),
           format: format,
@@ -395,9 +402,20 @@ class HomePageState extends State<HomePage> {
         body: Stack(
           fit: StackFit.expand,
           children: [
-            BoardView(
-              board: board,
-              padding: safe + const EdgeInsets.fromLTRB(20, 72, 20, 192),
+            ListenableBuilder(
+              listenable: board,
+              builder: (context, _) => TweenAnimationBuilder<double>(
+                // Makes room for the choice of styles.
+                tween: Tween(end: board.stencil == null ? 192 : 244),
+                duration: MediaQuery.disableAnimationsOf(context)
+                    ? Duration.zero
+                    : const Duration(milliseconds: 250),
+                curve: Curves.easeInOut,
+                builder: (context, bottom, _) => BoardView(
+                  board: board,
+                  padding: safe + EdgeInsets.fromLTRB(20, 72, 20, bottom),
+                ),
+              ),
             ),
             SafeArea(
               child: ListenableBuilder(
@@ -410,6 +428,13 @@ class HomePageState extends State<HomePage> {
                       alignment: Alignment.bottomCenter,
                       child: _bottomBar(),
                     ),
+                    if (board.stencil != null)
+                      Positioned(
+                        left: 12,
+                        right: 12,
+                        bottom: 184,
+                        child: Center(child: _styles()),
+                      ),
                     if (_comparing && board.canSharpen)
                       Positioned(
                         left: 12,
@@ -548,10 +573,24 @@ class HomePageState extends State<HomePage> {
     ),
   );
 
+  Widget _styles() => SegmentedButton<StencilStyle>(
+    showSelectedIcon: false,
+    style: SegmentedButton.styleFrom(
+      backgroundColor: Tint.panel,
+      minimumSize: const Size(0, 44),
+    ),
+    segments: [
+      for (final style in StencilStyle.values)
+        ButtonSegment(value: style, label: Text(style.label)),
+    ],
+    selected: {board.stencil!},
+    onSelectionChanged: (picked) => _setStencil(picked.single),
+  );
+
   double get _cornerWidth => MediaQuery.sizeOf(context).width < 430 ? 52 : 64;
 
   Widget _stencilSwitch() {
-    final on = board.showsStencil;
+    final on = board.stencil != null;
     final color = board.art == null
         ? Tint.muted
         : on
@@ -560,7 +599,9 @@ class HomePageState extends State<HomePage> {
     return Semantics(
       toggled: on,
       child: TextButton(
-        onPressed: board.art == null ? null : _toggleStencil,
+        onPressed: board.art == null
+            ? null
+            : () => _setStencil(on ? null : _style),
         style: TextButton.styleFrom(
           backgroundColor: on ? Tint.accent : Tint.panel,
           fixedSize: Size(_cornerWidth, 64),

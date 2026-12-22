@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:flutter/gestures.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image_tiles/main.dart';
+import 'package:image_tiles/src/engine/stencil.dart';
 import 'package:image_tiles/src/platform/exports_io.dart';
 import 'package:image_tiles/src/ui/board_view.dart';
 import 'package:image_tiles/src/ui/home_page.dart';
@@ -427,33 +428,42 @@ void main() {
     final original = board.art!;
     final (before, x) = (board.artW, board.artDx);
 
-    Future<void> press() async {
-      await t.tap(find.text('Stencil'));
-      for (var i = 0; i < 40; i++) {
+    Future<void> press([String button = 'Stencil']) async {
+      await t.tap(find.text(button));
+      await t.pump();
+      final busy = find.byType(CircularProgressIndicator);
+      for (var i = 0; i < 600 && busy.evaluate().isNotEmpty; i++) {
         await t.runAsync(
-          () => Future<void>.delayed(const Duration(milliseconds: 20)),
+          () => Future<void>.delayed(const Duration(milliseconds: 50)),
         );
-        await t.pump(const Duration(milliseconds: 100));
+        await t.pump();
       }
+      await t.pumpAndSettle();
     }
 
     await press();
-    expect(board.showsStencil, isTrue);
+    expect(board.stencil, StencilStyle.texture);
     expect(board.art, isNot(original));
     expect(board.art!.pixelW, original.pixelW);
     expect(board.artW, closeTo(before, 1e-6));
     expect(board.artDx, closeTo(x, 1e-6));
 
+    await press('Lines');
+    expect(board.stencil, StencilStyle.lines);
+    expect(board.art!.aspect, closeTo(original.aspect, 1e-12));
+    expect(board.artW, closeTo(before, 1e-6));
+
     await press();
-    expect(board.showsStencil, isFalse);
+    expect(board.stencil, isNull);
     expect(board.art, original);
     expect(board.artW, closeTo(before, 1e-6));
     expect(board.artDx, closeTo(x, 1e-6));
 
-    // A new picture starts as itself.
+    // The switch remembers the style. A new picture starts as itself.
     await press();
+    expect(board.stencil, StencilStyle.lines);
     await t.runAsync(() => home.open(fixture('art.webp'), 'b.webp'));
     await t.pumpAndSettle();
-    expect(board.showsStencil, isFalse);
+    expect(board.stencil, isNull);
   });
 }

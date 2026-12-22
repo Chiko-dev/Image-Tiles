@@ -34,6 +34,7 @@ void main() {
               // Shading from light to middle gray.
               return 235 - (90 * math.sin(v / 600 * math.pi)).round();
             }),
+            StencilStyle.texture,
           ),
         );
         expect((out.width, out.height), (w, h));
@@ -47,13 +48,49 @@ void main() {
     );
   }
 
+  test('draws outlines without fills, and dashes around shadows', () async {
+    const w = 800, h = 600;
+    final out = await platform.decodeFull(
+      await makeStencil(
+        picture(w, h, (x, y) {
+          if (x > 100 && x < 300 && y > 150 && y < 450) return 10;
+          // A soft round shadow.
+          final r = math.sqrt(math.pow(x - 580, 2) + math.pow(y - 300, 2));
+          return 10 + (240 * (r / 180).clamp(0, 1)).round();
+        }),
+        StencilStyle.lines,
+      ),
+    );
+    final k = out.width / w;
+    expect(k, greaterThanOrEqualTo(3));
+    expect(out.width / out.height, closeTo(w / h, 1e-9));
+    double dark(double x0, double y0, double x1, double y1) {
+      var ink = 0, all = 0;
+      for (var y = (y0 * k).round(); y < y1 * k; y++) {
+        for (var x = (x0 * k).round(); x < x1 * k; x++, all++) {
+          if (out.rgba[(y * out.width + x) * 4] < 128) ink++;
+        }
+      }
+      return ink / all;
+    }
+
+    expect(dark(120, 170, 280, 430), 0, reason: 'no fill');
+    for (var y = 170.0; y < 430; y += 10) {
+      expect(dark(94, y, 106, y + 3), greaterThan(0.1), reason: 'edge at $y');
+    }
+    // The shadow gets some thin dashes, and more of them near its middle.
+    expect(dark(400, 120, 760, 480), inExclusiveRange(0.002, 0.05));
+  });
+
   test('blank and tiny pictures work', () async {
-    for (final (w, h) in [(1, 1), (3, 200), (50, 50)]) {
-      final out = await platform.decodeFull(
-        await makeStencil(picture(w, h, (x, y) => 255)),
-      );
-      expect((out.width, out.height), (w, h));
-      expect(out.rgba.every((v) => v == 255), isTrue);
+    for (final style in StencilStyle.values) {
+      for (final (w, h) in [(1, 1), (3, 200), (50, 50)]) {
+        final out = await platform.decodeFull(
+          await makeStencil(picture(w, h, (x, y) => 255), style),
+        );
+        expect(out.width * h, out.height * w);
+        expect(out.rgba.every((v) => v == 255), isTrue);
+      }
     }
   });
 }

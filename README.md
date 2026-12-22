@@ -17,8 +17,10 @@ stays on your device; the page never uploads it.
 3. Press Export, enter the client's name and the tattoo date, then save, print or
    share. You get one PDF with one page per sheet.
 
-The Stencil button turns any picture into clean dark lines on white, at the same
-resolution. Press it again to get the untouched original back.
+The Stencil button turns any picture into a stencil. **Texture** keeps hair, fur
+and the deepest shadows. **Lines** draws only outlines, with dashed lines around
+the shadows, closer together where it is darker. Press the button again to get the
+untouched original back.
 
 The Sharpen slider is off at the start, and then the PDF holds the original
 pixels. Turned up, it redraws large prints at up to 300 pixels per inch with firm

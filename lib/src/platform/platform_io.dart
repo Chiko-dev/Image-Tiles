@@ -14,6 +14,7 @@ import '../engine/pdf_export.dart';
 import '../engine/png_tiles.dart';
 import '../engine/source_image.dart';
 import '../engine/stencil.dart' as engine;
+import '../engine/stencil.dart' show StencilStyle;
 
 const _channel = MethodChannel('image_tiles/native');
 
@@ -122,8 +123,8 @@ Future<List<Uint8List>> makePngs(
 );
 
 /// Turns the art into a stencil, as a PNG file.
-Future<Uint8List> makeStencil(DecodedPixels pixels) =>
-    Isolate.run(() => engine.makeStencil(pixels));
+Future<Uint8List> makeStencil(DecodedPixels pixels, StencilStyle style) =>
+    Isolate.run(() => engine.makeStencil(pixels, style));
 
 /// Opens the system print dialog with the finished file, unchanged.
 Future<void> printPdf(ExportFile pdf, Rect anchor) async {
