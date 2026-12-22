@@ -186,7 +186,11 @@ class HomePageState extends State<HomePage> {
           heading: layout.count == 1
               ? '1 ${layout.sheet.paper.name} sheet'
               : '${layout.count} ${layout.sheet.paper.name} sheets',
-          size: formatSize(layout.artW, layout.artH, inches: _inches),
+          size: formatSize(
+            layout.drawingSize.$1,
+            layout.drawingSize.$2,
+            inches: _inches,
+          ),
           artName: _baseName(art.name),
           sharpened: sharpen > 0,
           exactPng: keepsPixels(layout),
@@ -557,7 +561,11 @@ class HomePageState extends State<HomePage> {
           child: Text(
             board.art == null
                 ? 'No art yet'
-                : formatSize(board.artW, board.artH, inches: _inches) +
+                : formatSize(
+                        board.layout.drawingSize.$1,
+                        board.layout.drawingSize.$2,
+                        inches: _inches,
+                      ) +
                       (board.angle % 360 == 0
                           ? ''
                           : '  ${formatAngle(board.angle)}'),

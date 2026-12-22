@@ -304,8 +304,8 @@ void main() {
     final board = home.board;
     await t.pumpAndSettle();
     final view = t.state<BoardViewState>(find.byType(BoardView));
-    Offset corner() => t.getTopLeft(find.byType(BoardView)) + view.corners[1];
-    Offset center() => t.getTopLeft(find.byType(BoardView)) + view.artCenter;
+    Offset corner() => t.getTopLeft(find.byType(BoardView)) + view.handles[1];
+    Offset center() => t.getTopLeft(find.byType(BoardView)) + view.pivot;
 
     Future<void> turn(double degrees) async {
       final middle = center(), from = corner() - middle;

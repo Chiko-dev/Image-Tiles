@@ -112,6 +112,44 @@ class GridPlan {
   return (w * c.abs() + h * s.abs(), w * s.abs() + h * c.abs());
 }
 
+/// The upright box around the drawing on [artW] by [artH] art turned by
+/// [degrees], measured from the art's centre.
+///
+/// Blank paper outside it may hang off the sheets. [spare] keeps a little of
+/// it, in case the finest marks at the edge were taken for paper.
+({double left, double top, double right, double bottom}) drawingBox(
+  Outline outline,
+  double artW,
+  double artH,
+  double degrees, {
+  bool spare = true,
+}) {
+  final (c, s) = turn(degrees);
+  final extra = spare ? math.max(artW, artH) / 300 : 0;
+  var left = double.infinity, top = double.infinity;
+  var right = -double.infinity, bottom = -double.infinity;
+  for (final (u, v) in outline) {
+    for (final (ex, ey)
+        in spare
+            ? [
+                (-extra, -extra),
+                (extra, -extra),
+                (extra, extra),
+                (-extra, extra),
+              ]
+            : [(0, 0)]) {
+      final px = (u * artW + ex).clamp(-artW / 2, artW / 2);
+      final py = (v * artH + ey).clamp(-artH / 2, artH / 2);
+      final x = px * c - py * s, y = px * s + py * c;
+      left = math.min(left, x);
+      right = math.max(right, x);
+      top = math.min(top, y);
+      bottom = math.max(bottom, y);
+    }
+  }
+  return (left: left, top: top, right: right, bottom: bottom);
+}
+
 /// White left around the drawing when it is cut out.
 const cutSpaceMm = 3.0;
 
@@ -133,17 +171,7 @@ class CutBox {
     required double dy,
     required double angle,
   }) {
-    final (c, s) = turn(angle);
-    var left = double.infinity, top = double.infinity;
-    var right = -double.infinity, bottom = -double.infinity;
-    for (final (u, v) in outline) {
-      final x = dx + u * artW * c - v * artH * s;
-      final y = dy + u * artW * s + v * artH * c;
-      left = math.min(left, x);
-      right = math.max(right, x);
-      top = math.min(top, y);
-      bottom = math.max(bottom, y);
-    }
+    final box = drawingBox(outline, artW, artH, angle, spare: false);
     // The space never reaches onto a sheet that has nothing drawn on it.
     double low(double at, double count, double cell) {
       final i = ((at / cell + count / 2) + 1e-6).floor();
@@ -151,10 +179,10 @@ class CutBox {
     }
 
     return CutBox._(
-      low(left, cols, sheet.cellW),
-      low(top, rows, sheet.cellH),
-      -low(-right, cols, sheet.cellW),
-      -low(-bottom, rows, sheet.cellH),
+      low(dx + box.left, cols, sheet.cellW),
+      low(dy + box.top, rows, sheet.cellH),
+      -low(-dx - box.right, cols, sheet.cellW),
+      -low(-dy - box.bottom, rows, sheet.cellH),
     );
   }
 
@@ -239,6 +267,18 @@ class TileLayout {
         );
 
   (double, double) get boxSize => turnedSize(artW, artH, angle);
+
+  /// Printed width and height of the drawing, without blank paper around it.
+  (double, double) get drawingSize {
+    final b = drawingBox(
+      outline ?? fullOutline,
+      artW,
+      artH,
+      angle,
+      spare: false,
+    );
+    return (b.right - b.left, b.bottom - b.top);
+  }
 
   int get count => cols * rows;
 

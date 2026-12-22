@@ -52,7 +52,28 @@ class BoardFrame {
     ),
   );
 
-  Offset artCenter(Rect area) => _onScreen(Offset(dx, dy), area);
+  Offset artCenter(Rect area) => onScreen(Offset(dx, dy), area);
+
+  /// The box around all sheets on screen.
+  Rect board(Rect area) {
+    final k = scaleIn(area.size);
+    return Rect.fromCenter(
+      center: area.center,
+      width: cols * (sheet.pageW * k + gap) - gap,
+      height: rows * (sheet.pageH * k + gap) - gap,
+    );
+  }
+
+  Offset _onBoard(Offset at, Rect area) {
+    final b = board(area);
+    return Offset(at.dx.clamp(b.left, b.right), at.dy.clamp(b.top, b.bottom));
+  }
+
+  /// Where the art can be turned: at its corners, or at the edge of the sheets
+  /// when a corner hangs off them.
+  List<Offset> handles(Rect area) => [
+    for (final corner in corners(area)) _onBoard(corner, area),
+  ];
 
   /// The art's corners on screen, clockwise from its own top left.
   List<Offset> corners(Rect area) {
@@ -64,13 +85,13 @@ class BoardFrame {
         (artW / 2, artH / 2),
         (-artW / 2, artH / 2),
       ])
-        _onScreen(Offset(dx + x * c - y * s, dy + x * s + y * c), area),
+        onScreen(Offset(dx + x * c - y * s, dy + x * s + y * c), area),
     ];
   }
 
   /// Turns millimetres from the middle of the poster into a place on screen.
   /// Sheets are drawn apart, so this depends on the sheet it falls on.
-  Offset _onScreen(Offset mm, Rect area) {
+  Offset onScreen(Offset mm, Rect area) {
     final k = scaleIn(area.size);
     double place(double at, double count, double cell, double page) {
       final i = (at / cell + count / 2).floor().clamp(0, count.ceil() - 1);
@@ -156,17 +177,13 @@ class BoardPainter extends CustomPainter {
       }
     }
     if (showOutline && image != null && f.artW > 0) {
-      for (final corner in f.corners(area)) {
-        _paintHandle(canvas, corner);
+      for (final handle in f.handles(area)) {
+        _paintHandle(canvas, handle);
       }
       if (turning?.call() ?? false) _paintAngle(canvas, f);
     }
     final (upright, level) = guides?.call() ?? (false, false);
-    final board = Rect.fromCenter(
-      center: area.center,
-      width: f.cols * stepX - BoardFrame.gap,
-      height: f.rows * stepY - BoardFrame.gap,
-    ).inflate(10);
+    final board = f.board(area).inflate(10);
     final line = Paint()
       ..strokeWidth = 2
       ..color = Tint.accent;
@@ -341,7 +358,7 @@ class BoardPainter extends CustomPainter {
   }
 
   void _paintAngle(Canvas canvas, BoardFrame f) {
-    final at = f.artCenter(area);
+    final at = f._onBoard(f.artCenter(area), area);
     canvas.drawRRect(
       RRect.fromRectAndRadius(
         Rect.fromCenter(center: at, width: 92, height: 44),
@@ -391,7 +408,7 @@ class BoardPainter extends CustomPainter {
       ),
       textDirection: TextDirection.ltr,
     )..layout();
-    final at = page.topRight + Offset(-text.width - 7, 4);
+    final at = page.topRight + Offset(-text.width - 16, 4);
     canvas.drawRRect(
       RRect.fromRectAndRadius(
         (at & text.size).inflate(3),

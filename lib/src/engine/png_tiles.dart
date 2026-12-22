@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'layout.dart';
+import 'outline.dart';
 import 'pdf_export.dart';
 import 'png_split.dart';
 import 'sharpen.dart';
@@ -164,11 +165,20 @@ class _Cutter {
     final s = layout.sheet;
     final (boxW, boxH) = layout.boxSize;
     _margin = (s.marginMm * perMm).round();
+    // The drawing's own pixels. Only blank paper outside them may be left out.
+    final keep = drawingBox(
+      layout.outline ?? fullOutline,
+      layout.artW,
+      layout.artH,
+      layout.angle,
+    );
     final x = _place(
       layout.cols,
       s.cellW * perMm,
       art.width,
       (layout.artLeft + (layout.artW - boxW) / 2) * perMm,
+      (keep.left + boxW / 2) * perMm,
+      (keep.right + boxW / 2) * perMm,
     );
     _cutsX = x.$1;
     _artX = x.$2;
@@ -177,6 +187,8 @@ class _Cutter {
       s.cellH * perMm,
       art.height,
       (layout.artTop + (layout.artH - boxH) / 2) * perMm,
+      (keep.top + boxH / 2) * perMm,
+      (keep.bottom + boxH / 2) * perMm,
     );
     _cutsY = y.$1;
     _artY = y.$2;
@@ -192,17 +204,27 @@ class _Cutter {
   late final List<int> _cutsX, _cutsY;
   late final int _artX, _artY;
 
-  /// Rounds the cuts and the artwork's place to whole pixels. The artwork
-  /// always stays fully inside.
-  static (List<int>, int) _place(int n, double cell, int size, double start) {
+  /// Rounds the cuts and the artwork's place to whole pixels. The pixels
+  /// between [from] and [to] always stay fully inside.
+  static (List<int>, int) _place(
+    int n,
+    double cell,
+    int size,
+    double start,
+    double from,
+    double to,
+  ) {
+    final first = (from + 1e-6).floor().clamp(0, size - 1);
+    final end = (to - 1e-6).ceil().clamp(first + 1, size);
     final cuts = [for (var i = 0; i <= n; i++) (i * cell).round()];
-    cuts[n] = math.max(cuts[n], size);
-    return (cuts, start.round().clamp(0, cuts[n] - size));
+    cuts[n] = math.max(cuts[n], end - first);
+    return (cuts, start.round().clamp(-first, cuts[n] - end));
   }
 
   Future<List<Uint8List>> run() async {
     final out = <Uint8List>[];
     final rows = StreamIterator(art.rows);
+    var read = 0;
     final sinceBreak = Stopwatch()..start();
     final cut = math.max(1, (0.3 * perMm).round());
     final dash = math.max(2, (cutDashMm * perMm).round());
@@ -222,7 +244,11 @@ class _Cutter {
           final row = _cutsY[r] + y - _margin - _artY;
           final inCell = y >= _margin && y < _margin + cellH;
           final hasArt = inCell && row >= 0 && row < art.height;
-          if (hasArt && !await rows.moveNext()) throw _incomplete;
+          // Rows of blank paper above the first sheet are passed over.
+          while (hasArt && read <= row) {
+            if (!await rows.moveNext()) throw _incomplete;
+            read++;
+          }
           for (var c = 0; c < layout.cols; c++) {
             final page = pages[c]..clear();
             if (hasArt) {
@@ -251,7 +277,10 @@ class _Cutter {
         }
       }
       // Reads to the end, which is where a damaged file is noticed.
-      if (await rows.moveNext()) throw _incomplete;
+      while (await rows.moveNext()) {
+        read++;
+      }
+      if (read != art.height) throw _incomplete;
     } finally {
       await rows.cancel();
     }

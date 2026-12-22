@@ -87,8 +87,8 @@ class BoardViewState extends State<BoardView>
     _rows.target = _board.rows.toDouble();
     _artW.target = _board.artW;
     _artH.target = _board.artH;
-    _dx.target = _board.dx;
-    _dy.target = _board.dy;
+    _dx.target = _board.artDx;
+    _dy.target = _board.artDy;
     _angle.target = _board.angle;
 
     final newArt = !identical(_shownArt, _board.art);
@@ -141,19 +141,23 @@ class BoardViewState extends State<BoardView>
   bool _turning = false;
   bool _overCorner = false;
 
-  /// Where the art's corners and middle are, for tests.
+  /// Where the corner handles and the drawing's middle are, for tests.
   @visibleForTesting
-  List<Offset> get corners => frame.corners(_area);
+  List<Offset> get handles => frame.handles(_area);
   @visibleForTesting
-  Offset get artCenter => frame.artCenter(_area);
+  Offset get pivot => _pivot(_area);
   Rect _area = Rect.zero;
+
+  /// The drawing turns around its own middle.
+  Offset _pivot(Rect area) =>
+      frame.onScreen(Offset(_board.dx, _board.dy), area);
 
   bool _isCorner(Offset at, Rect area) =>
       _board.art != null &&
-      frame.corners(area).any((c) => (c - at).distance < 24);
+      frame.handles(area).any((c) => (c - at).distance < 24);
 
   double _directionOf(Offset at, Rect area) {
-    final from = at - frame.artCenter(area);
+    final from = at - _pivot(area);
     return math.atan2(from.dy, from.dx) * 180 / math.pi;
   }
 

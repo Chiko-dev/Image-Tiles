@@ -22,7 +22,7 @@ class Board extends ChangeNotifier {
 
   double _sharpen = 0;
 
-  // Offset of the artwork's centre from the centre of the sheets.
+  // Offset of the drawing's centre from the centre of the sheets.
   double _dx = 0;
   double _dy = 0;
 
@@ -37,13 +37,26 @@ class Board extends ChangeNotifier {
   double get artH => _art == null ? 0 : _artW / _art!.aspect;
   double get angle => _angle;
 
-  /// The turned art takes up this much room. Which sheets it needs depends on
-  /// this, not on its own width.
-  (double, double) get box => turnedSize(_artW, artH, _angle);
+  /// The turned drawing takes up this much room. Which sheets it needs depends
+  /// on this. Blank paper around it may hang off them.
+  (double, double) get box {
+    final b = _drawing(_artW);
+    return (b.right - b.left, b.bottom - b.top);
+  }
+
   double get boxW => box.$1;
 
+  ({double left, double top, double right, double bottom}) _drawing(
+    double artW,
+  ) => _art == null
+      ? (left: 0, top: 0, right: 0, bottom: 0)
+      : drawingBox(_art!.outline, artW, artW / _art!.aspect, _angle);
+
   /// Box width for each millimetre of the art's own width.
-  double get _boxPerW => turnedSize(1, 1 / _art!.aspect, _angle).$1;
+  double get _boxPerW {
+    final b = _drawing(1);
+    return b.right - b.left;
+  }
 
   int get stopIndex => _plan?.stopIndexFor(boxW) ?? 0;
   int get cols => _plan?.stops[stopIndex].cols ?? 1;
@@ -73,8 +86,8 @@ class Board extends ChangeNotifier {
     rows: rows,
     artW: _artW,
     artH: artH,
-    artLeft: (cols * _sheet.cellW - _artW) / 2 + _dx,
-    artTop: (rows * _sheet.cellH - artH) / 2 + _dy,
+    artLeft: (cols * _sheet.cellW - _artW) / 2 + artDx,
+    artTop: (rows * _sheet.cellH - artH) / 2 + artDy,
     angle: _angle % 360,
     outline: _art?.outline,
   );
@@ -82,10 +95,11 @@ class Board extends ChangeNotifier {
   void setArt(Artwork art) {
     final old = _art;
     _art = art;
-    _sheet = _sheet.copyWith(landscape: art.aspect > 1);
-    _plan = GridPlan(_sheet, art.aspect);
-    _artW = _plan!.stops.first.artW;
     _angle = 0;
+    final b = _drawing(1);
+    _sheet = _sheet.copyWith(landscape: b.right - b.left > b.bottom - b.top);
+    _plan = _newPlan();
+    _artW = _plan!.stops.first.artW / _boxPerW;
     _dx = _dy = 0;
     notifyListeners();
     old?.dispose();
@@ -117,8 +131,8 @@ class Board extends ChangeNotifier {
   double clampW(double width) => _plan!.clampW(width * _boxPerW) / _boxPerW;
 
   GridPlan _newPlan() {
-    final (w, h) = turnedSize(_art!.aspect, 1, _angle);
-    return GridPlan(_sheet, w / h);
+    final b = _drawing(1);
+    return GridPlan(_sheet, (b.right - b.left) / (b.bottom - b.top));
   }
 
   bool fills(int index) =>
@@ -185,8 +199,8 @@ class Board extends ChangeNotifier {
     endTurn();
   }
 
-  /// Slides the art within its sheets. It can never leave them, so no part of
-  /// it can go missing from the print.
+  /// Slides the art within its sheets. The drawing can never leave them, so no
+  /// part of it can go missing from the print.
   ///
   /// Within [snap] of the middle it stays exactly centred, separately sideways
   /// and up and down.
@@ -223,8 +237,21 @@ class Board extends ChangeNotifier {
 
   static double _room(double slack) => slack > 0 ? slack / 2 : 0;
 
+  /// Where the middle of the drawing is, from the middle of the sheets.
   double get dx => _dx;
   double get dy => _dy;
+
+  /// The same for the middle of the whole picture. They differ when one side
+  /// has more blank paper.
+  double get artDx {
+    final b = _drawing(_artW);
+    return _dx - (b.left + b.right) / 2;
+  }
+
+  double get artDy {
+    final b = _drawing(_artW);
+    return _dy - (b.top + b.bottom) / 2;
+  }
 
   @override
   void dispose() {

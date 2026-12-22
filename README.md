@@ -27,9 +27,11 @@ pixels, cut exactly between two of them, and note their printed size.
 
 Drag a corner of the art to turn it, or tap a corner for a quarter turn. In a PDF
 and in quarter-turned PNGs the original pixels stay as they are. PNGs at other
-angles have to be redrawn. Dashed lines mark one
-rectangle around the drawing, across all sheets, so the pieces line up after
-cutting.
+angles have to be redrawn. Dashed lines mark one rectangle around the drawing,
+across all sheets, so the pieces line up after cutting.
+
+The drawing decides how many sheets are needed. Blank paper around it, inside the
+image, may hang off the sheets, so the drawing can use all of their room.
 
 Every saved export gets its own folder, such as `Anna - 2026-12-24`, inside the
 export folder you pick with the button next to Export. The folder button beside
@@ -57,8 +59,8 @@ resulting pixels per inch (PPI) so you can see when art needs a larger canvas.
 ## Printing
 
 Choose **100%** or **Actual size**, not Fit to page. Each sheet has a 5 mm white
-border because most printers cannot print to the edge. Trim along the corner
-marks and tape the sheets together. The labels read A1, A2, ... left to right
+border because most printers cannot print to the edge. Cut along the dashed
+lines and tape the sheets together. The labels read A1, A2, ... left to right
 and A, B, ... top to bottom.
 
 ## Builds
