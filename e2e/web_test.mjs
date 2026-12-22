@@ -88,28 +88,57 @@ const browser = await playwright[engine].launch(engine === 'chromium' ? { channe
 const size = { width: 820, height: 1180 };
 const context = await browser.newContext({ viewport: size, deviceScaleFactor: 2, hasTouch: true, acceptDownloads: true });
 const page = await context.newPage();
+// No test can press buttons in the system's folder window, so Chrome gets a
+// private folder through the same interface.
+if (engine === 'chromium') {
+  await page.addInitScript(() => { window.showDirectoryPicker = () => navigator.storage.getDirectory(); });
+}
 const problems = [], outside = [];
 page.on('pageerror', (e) => problems.push(String(e)));
 page.on('console', (m) => m.type() === 'error' && problems.push(m.text()));
 page.on('request', (r) => { if (/^https?:/.test(r.url()) && !r.url().startsWith(url)) outside.push(r.url()); });
 const shot = (name) => page.screenshot({ path: `${shots}/${engine}-${name}.png` });
 
+const button = (name) => page.getByRole('button', { name, exact: true }).first();
+
 async function openImage(name, buffer) {
   const chooser = page.waitForEvent('filechooser');
-  // The open image button, at the bottom right of the controls.
-  await page.mouse.click(size.width / 2 + 310 - 44, size.height - 72);
+  await button('Open an image').click();
   await (await chooser).setFiles({ name, mimeType: 'application/octet-stream', buffer });
   await page.waitForTimeout(3500);
 }
 
-async function save() {
-  await page.mouse.click(size.width - 50, 34);
-  await page.waitForTimeout(6000);
-  await shot('4-export');
-  const download = page.waitForEvent('download');
-  await page.mouse.click(size.width / 2 - 100, size.height - 45);
-  const file = await download;
-  return { name: file.suggestedFilename(), pdf: await readFile(await file.path()) };
+/** Saves for a client and reads the result back from where the page put it. */
+async function save(client) {
+  await button('Export').click();
+  await button('Save export').waitFor({ timeout: 60000 });
+  await page.waitForTimeout(500);
+  await page.getByRole('textbox', { name: 'Client name' }).click();
+  await page.waitForTimeout(600); // The field needs a moment to take the keyboard.
+  await page.keyboard.type(client);
+  await page.waitForTimeout(300);
+  await shot(`export-${client}`);
+  await button('Save export').click();
+  await page.waitForTimeout(3000);
+  const saved = await page.evaluate(async (client) => {
+    const text = (bytes) => { let s = ''; for (let i = 0; i < bytes.length; i += 32768) s += String.fromCharCode(...bytes.subarray(i, i + 32768)); return btoa(s); };
+    const found = [];
+    if (window.showDirectoryPicker) {
+      const root = await navigator.storage.getDirectory();
+      for await (const folder of root.values()) {
+        if (folder.kind !== 'directory' || !folder.name.startsWith(client)) continue;
+        for await (const file of folder.values()) found.push({ folder: folder.name, file: file.name, pdf: text(new Uint8Array(await (await file.getFile()).arrayBuffer())) });
+      }
+      return found;
+    }
+    const ask = (r) => new Promise((ok, no) => { r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); });
+    const db = await ask(indexedDB.open('image-tiles'));
+    for (const row of await ask(db.transaction('index').objectStore('index').getAll())) {
+      if (row.folder.startsWith(client)) found.push({ folder: row.folder, file: row.file, pdf: text(await ask(db.transaction('files').objectStore('files').get(row.key))) });
+    }
+    return found;
+  }, client);
+  return saved.map((s) => ({ ...s, pdf: Buffer.from(s.pdf, 'base64') }));
 }
 
 /** Two synthetic fingers, because no browser driver offers a pinch for Safari. */
@@ -137,24 +166,28 @@ const pinch = (from, to) => page.evaluate(async ({ from, to, cx, cy }) => {
 try {
   await page.goto(url);
   await page.waitForFunction(() => !document.getElementById('loading'), null, { timeout: 60000 });
+  // Gives every control a name the test can find, as a screen reader would.
+  await page.locator('flt-semantics-placeholder').dispatchEvent('click');
   await page.waitForTimeout(1000);
   await shot('0-empty');
 
   const { raw, png } = makePng();
   await openImage('back piece.png', png);
   await shot('1-tutorial');
-  // "Got it" sits at the bottom of the centred tutorial.
-  await page.mouse.click(size.width / 2, size.height / 2 + 360 - 24 - 25);
+  await button('Got it').click();
   await page.waitForTimeout(800);
   await shot('2-one-sheet');
   await pinch(50, 140);
   await page.waitForTimeout(1500);
   await shot('3-stretched');
 
-  const first = await save();
+  const [first] = await save('Anna');
+  const now = new Date();
+  const day = [now.getFullYear(), now.getMonth() + 1, now.getDate()].map((n) => String(n).padStart(2, '0')).join('-');
+  assert.equal(first.folder, `Anna - ${day}`);
+  assert.match(first.file, /^back piece - \d+x\d+ A4\.pdf$/);
   const pages = first.pdf.toString('latin1').split('/Type /Page ').length - 1;
   assert.ok(pages >= 4, `expected at least 4 sheets, got ${pages}`);
-  assert.match(first.name, /^back piece - \d+x\d+ A4\.pdf$/);
   const [alphaImage, colorImage] = pdfImages(first.pdf);
   assert.match(colorImage.dict, /\/SMask/);
   const alpha = unfilter(inflateSync(alphaImage.data), 1);
@@ -166,13 +199,34 @@ try {
   assert.equal(wrong, 0, `${wrong} pixels changed`);
   console.log(`PNG: ${pages} sheets, all ${W * H} pixels identical`);
 
-  await page.waitForTimeout(6000); // The "Saved" message covers the button.
+  assert.equal((await save('Anna')).length, 2, 'a second export gets its own folder');
+
+  await button('Exports').click();
+  await page.waitForTimeout(1500);
+  await shot('4-exports');
+  const list = await page.getByRole('button', { name: /Anna - .*back piece/ }).count();
+  assert.equal(list, 2, `expected 2 exports in the list, got ${list}`);
+  const tab = context.waitForEvent('page');
+  await page.getByRole('button', { name: /Anna - .*back piece/ }).first().click({ position: { x: 100, y: 20 } });
+  await tab;
+  console.log('Folders: two exports, listed and opened');
+  await page.bringToFront();
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(800);
+
   const jpeg = await readFile('test/fixtures/sideways.jpg');
   await openImage('photo.jpg', jpeg);
-  await shot('5-second-image');
-  const second = await save();
+  await page.mouse.move(size.width / 2, 520);
+  for (let i = 0; i < 6; i++) {
+    await page.mouse.wheel(0, -100);
+    await page.waitForTimeout(80);
+  }
+  await page.waitForTimeout(1500);
+  await shot('5-scrolled');
+  const [second] = await save('Bo');
+  assert.ok(second.pdf.toString('latin1').split('/Type /Page ').length > 3, 'scrolling did not add sheets');
   assert.ok(pdfImages(second.pdf)[0].data.equals(jpeg), 'JPEG bytes changed');
-  console.log('JPEG: bytes identical');
+  console.log('JPEG: bytes identical after scrolling to more sheets');
   assert.deepEqual(problems, []);
   assert.deepEqual(outside, [], 'the page must not contact other sites');
   console.log(`${engine}: passed`);

@@ -1,6 +1,9 @@
 package dev.chiko.image_tiles
 
+import android.app.Activity
+import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.graphics.pdf.PdfRenderer
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -11,6 +14,8 @@ import android.print.PrintAttributes
 import android.print.PrintDocumentAdapter
 import android.print.PrintDocumentInfo
 import android.print.PrintManager
+import android.provider.DocumentsContract
+import android.provider.DocumentsContract.Document
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodCall
@@ -23,6 +28,10 @@ import kotlin.concurrent.thread
 import kotlin.math.roundToInt
 
 class MainActivity : FlutterActivity() {
+    private companion object {
+        const val CHOOSE_FOLDER = 4201
+    }
+
     private var channel: MethodChannel? = null
 
     /** An image another app shared with us that Dart has not collected yet. */
@@ -46,6 +55,12 @@ class MainActivity : FlutterActivity() {
                 when (call.method) {
                     "takeOpenedImage" -> takeOpenedImage(result)
                     "print" -> print(call, result)
+                    "folderName" -> inBackground(result) { exportFolder()?.let { nameOf(rootOf(it)) } }
+                    "chooseFolder" -> chooseFolder(result)
+                    "saveExport" -> inBackground(result) { saveExport(call) }
+                    "listExports" -> inBackground(result) { listExports() }
+                    "readExport" -> inBackground(result) { readExport(Uri.parse(call.argument("id")!!)) }
+                    "openFolder" -> openFolder(result)
                     else -> result.notImplemented()
                 }
             }
@@ -88,16 +103,156 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    // Export folder ---------------------------------------------------------
+
+    private var folderAnswer: MethodChannel.Result? = null
+
+    private fun chooseFolder(result: MethodChannel.Result) {
+        if (folderAnswer != null) return result.success(null)
+        folderAnswer = result
+        val access = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
+            Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
+        try {
+            @Suppress("DEPRECATION")
+            startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).addFlags(access), CHOOSE_FOLDER)
+        } catch (e: ActivityNotFoundException) {
+            folderAnswer = null
+            result.error("no_picker", "This device has no folder picker. Use Share instead.", null)
+        }
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (requestCode != CHOOSE_FOLDER) {
+            @Suppress("DEPRECATION")
+            return super.onActivityResult(requestCode, resultCode, data)
+        }
+        val answer = folderAnswer ?: return
+        folderAnswer = null
+        val tree = data?.data
+        if (resultCode != Activity.RESULT_OK || tree == null) return answer.success(null)
+        inBackground(answer) {
+            contentResolver.takePersistableUriPermission(
+                tree, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
+            )
+            settings.edit().putString("folder", tree.toString()).apply()
+            nameOf(rootOf(tree))
+        }
+    }
+
+    private val settings get() = getSharedPreferences("exports", MODE_PRIVATE)
+
+    /** The chosen folder, or null if there is none or access was taken away. */
+    private fun exportFolder(): Uri? {
+        val tree = Uri.parse(settings.getString("folder", null) ?: return null)
+        val allowed = contentResolver.persistedUriPermissions.any { it.uri == tree && it.isWritePermission }
+        return if (allowed && runCatching { nameOf(rootOf(tree)) }.isSuccess) tree else null
+    }
+
+    private fun rootOf(tree: Uri): Uri =
+        DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
+
+    private fun nameOf(document: Uri): String =
+        contentResolver.query(document, arrayOf(Document.COLUMN_DISPLAY_NAME), null, null, null)?.use {
+            if (it.moveToFirst()) it.getString(0) else null
+        } ?: throw IOException("The folder is gone")
+
+    private class Child(val uri: Uri, val name: String, val type: String, val modified: Long)
+
+    private fun childrenOf(tree: Uri, folder: Uri): List<Child> {
+        val columns = arrayOf(
+            Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME,
+            Document.COLUMN_MIME_TYPE, Document.COLUMN_LAST_MODIFIED,
+        )
+        val list = DocumentsContract.buildChildDocumentsUriUsingTree(tree, DocumentsContract.getDocumentId(folder))
+        return contentResolver.query(list, columns, null, null, null)?.use {
+            buildList {
+                while (it.moveToNext()) {
+                    val uri = DocumentsContract.buildDocumentUriUsingTree(tree, it.getString(0))
+                    add(Child(uri, it.getString(1) ?: "", it.getString(2) ?: "", it.getLong(3)))
+                }
+            }
+        } ?: emptyList()
+    }
+
+    private fun saveExport(call: MethodCall): String {
+        val tree = exportFolder() ?: throw IOException("Choose the export folder again")
+        val root = rootOf(tree)
+        val wanted = call.argument<String>("folder")!!
+        val taken = childrenOf(tree, root).map { it.name.lowercase() }.toSet()
+        var name = wanted
+        var n = 2
+        while (name.lowercase() in taken) name = "$wanted (${n++})"
+        val folder = DocumentsContract.createDocument(contentResolver, root, Document.MIME_TYPE_DIR, name)
+            ?: throw IOException("No folder made")
+        val file = DocumentsContract.createDocument(
+            contentResolver, folder, "application/pdf", call.argument<String>("file")!!,
+        ) ?: throw IOException("No file made")
+        val output = contentResolver.openOutputStream(file) ?: throw IOException("No access")
+        output.use { to -> File(call.argument<String>("path")!!).inputStream().use { it.copyTo(to) } }
+        return nameOf(folder)
+    }
+
+    private fun listExports(): List<Map<String, Any>> {
+        val tree = exportFolder() ?: return emptyList()
+        return childrenOf(tree, rootOf(tree)).filter { it.type == Document.MIME_TYPE_DIR }.flatMap { folder ->
+            childrenOf(tree, folder.uri).filter { it.type == "application/pdf" }.map {
+                mapOf(
+                    "folder" to folder.name, "file" to it.name,
+                    "id" to it.uri.toString(), "saved" to it.modified,
+                )
+            }
+        }
+    }
+
+    private fun readExport(uri: Uri): String {
+        val copy = File(cacheDir, UUID.randomUUID().toString())
+        val input = contentResolver.openInputStream(uri) ?: throw IOException("No data")
+        input.use { from -> copy.outputStream().use { from.copyTo(it) } }
+        return copy.path
+    }
+
+    private fun openFolder(result: MethodChannel.Result) {
+        val tree = exportFolder() ?: return result.error("no_folder", "Choose an export folder first.", null)
+        val view = Intent(Intent.ACTION_VIEW)
+            .setDataAndType(rootOf(tree), Document.MIME_TYPE_DIR)
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        try {
+            startActivity(view)
+            result.success(null)
+        } catch (e: Exception) {
+            result.error("no_files_app", "No file manager on this device can open the folder.", null)
+        }
+    }
+
+    private fun inBackground(result: MethodChannel.Result, work: () -> Any?) {
+        thread {
+            try {
+                val value = work()
+                runOnUiThread { result.success(value) }
+            } catch (e: Exception) {
+                runOnUiThread {
+                    result.error("folder_failed", "The export folder could not be used. Choose it again in the options next to Export.", null)
+                }
+            }
+        }
+    }
+
     private fun print(call: MethodCall, result: MethodChannel.Result) {
         val name = call.argument<String>("name")!!
-        val pageW = call.argument<Double>("pageWmm")!!
-        val pageH = call.argument<Double>("pageHmm")!!
-        val adapter = PdfAdapter(File(call.argument<String>("path")!!), name, call.argument<Int>("pages")!!)
-        val attributes = PrintAttributes.Builder()
-            .setMediaSize(mediaSize(pageW, pageH))
-            .setMinMargins(PrintAttributes.Margins.NO_MARGINS)
-            .build()
+        val file = File(call.argument<String>("path")!!)
         try {
+            var pages: Int
+            var size: PrintAttributes.MediaSize
+            PdfRenderer(ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)).use { pdf ->
+                pages = pdf.pageCount
+                size = pdf.openPage(0).use { mediaSize(it.width, it.height) }
+            }
+            val adapter = PdfAdapter(file, name, pages)
+            val attributes = PrintAttributes.Builder()
+                .setMediaSize(size)
+                .setMinMargins(PrintAttributes.Margins.NO_MARGINS)
+                .build()
             (getSystemService(PRINT_SERVICE) as PrintManager).print(name, adapter, attributes)
             result.success(null)
         } catch (e: Exception) {
@@ -105,10 +260,10 @@ class MainActivity : FlutterActivity() {
         }
     }
 
-    private fun mediaSize(widthMm: Double, heightMm: Double): PrintAttributes.MediaSize {
-        fun mils(mm: Double) = (mm / 25.4 * 1000).roundToInt()
-        val w = mils(widthMm)
-        val h = mils(heightMm)
+    private fun mediaSize(widthPt: Int, heightPt: Int): PrintAttributes.MediaSize {
+        fun mils(pt: Int) = (pt / 72.0 * 1000).roundToInt()
+        val w = mils(widthPt)
+        val h = mils(heightPt)
         val known = listOf(
             PrintAttributes.MediaSize.ISO_A0, PrintAttributes.MediaSize.ISO_A1,
             PrintAttributes.MediaSize.ISO_A2, PrintAttributes.MediaSize.ISO_A3,

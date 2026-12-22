@@ -26,6 +26,12 @@ bool get canShare {
   }
 }
 
+/// Whether [openPdf] works.
+const canOpen = true;
+
+/// Whether to offer [downloadPdf]. The share menu can already save files.
+bool get canDownload => !canShare;
+
 Future<(String, Uint8List)?> pickImage({required bool photos}) async {
   final picked = await FilePicker.pickFile(
     // Naming the formats, instead of asking for "any image", keeps Safari from
@@ -112,12 +118,8 @@ Future<Uint8List> makePdf(
   return exportPdf(layout: layout, source: source, decoded: decoded);
 }
 
-Future<void> printPdf(
-  Uint8List pdf,
-  String name,
-  TileLayout layout,
-  ui.Rect anchor,
-) => throw UnsupportedError('Not available in a browser');
+Future<void> printPdf(Uint8List pdf, String name, ui.Rect anchor) =>
+    throw UnsupportedError('Not available in a browser');
 
 Future<void> sharePdf(Uint8List pdf, String name, ui.Rect anchor) async {
   try {
@@ -136,23 +138,43 @@ ShareData _shareData(Uint8List pdf, String name) => ShareData(
 );
 
 /// Starts a download. The browser shows its own progress.
-Future<bool> savePdf(Uint8List pdf, String name) async {
-  final url = URL.createObjectURL(
-    Blob([pdf.toJS].toJS, BlobPropertyBag(type: 'application/pdf')),
-  );
+void downloadPdf(Uint8List pdf, String name) {
   final link = document.createElement('a') as HTMLAnchorElement
-    ..href = url
+    ..href = _temporaryUrl(pdf)
     ..download = name;
   document.body!.append(link);
   link
     ..click()
     ..remove();
-  // Safari asks before downloading and needs the address until then.
+}
+
+/// Shows a PDF in a new tab, where the browser can print it.
+Future<void> openPdf(Future<Uint8List> pdf) async {
+  // Opened before the file is read: browsers block tabs that come later.
+  final tab = window.open('', '_blank');
+  if (tab == null) {
+    throw const ImageProblem(
+      'Your browser blocked the new tab. Allow pop-ups for this page.',
+    );
+  }
+  try {
+    tab.location.href = _temporaryUrl(await pdf);
+  } on Object {
+    tab.close();
+    rethrow;
+  }
+}
+
+String _temporaryUrl(Uint8List pdf) {
+  final url = URL.createObjectURL(
+    Blob([pdf.toJS].toJS, BlobPropertyBag(type: 'application/pdf')),
+  );
+  // Long enough for a slow "Allow download?" question.
   Future<void>.delayed(
     const Duration(minutes: 5),
     () => URL.revokeObjectURL(url),
   );
-  return true;
+  return url;
 }
 
 /// Websites cannot be a target in another app's share menu on iPad.

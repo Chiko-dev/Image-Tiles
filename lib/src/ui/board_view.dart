@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -10,7 +11,8 @@ import 'glide.dart';
 
 /// Shows the sheets and handles touch.
 ///
-/// Two fingers change the printed size, one finger slides the art. Twisting is
+/// Two fingers or a mouse wheel change the printed size, one finger or a mouse
+/// drag slides the art. Twisting is
 /// ignored, so the art always stays upright.
 class BoardView extends StatefulWidget {
   const BoardView({super.key, required this.board, required this.padding});
@@ -133,6 +135,29 @@ class BoardViewState extends State<BoardView>
     if (_fingers > 1) _pinched = true;
   }
 
+  // The size being scrolled to. Kept apart from the board's own size, which
+  // sticks to full sheets and would swallow the small steps of a trackpad.
+  double _wheelW = 0;
+  double _wheelResult = 0;
+
+  void _onSignal(PointerSignalEvent event) {
+    final zoom = switch (event) {
+      PointerScrollEvent e => math.exp(
+        -e.scrollDelta.dy.clamp(-400, 400) / 700,
+      ),
+      PointerScaleEvent e => e.scale,
+      _ => null,
+    };
+    if (zoom == null || _board.plan == null) return;
+    GestureBinding.instance.pointerSignalResolver.register(event, (_) {
+      final plan = _board.plan!;
+      if (_wheelResult != _board.artW) _wheelW = _board.artW;
+      _wheelW = plan.clampW(_wheelW * zoom);
+      _board.resize(_wheelW);
+      _wheelResult = _board.artW;
+    });
+  }
+
   void _onScaleUpdate(ScaleUpdateDetails d, Size area) {
     if (d.pointerCount >= 2) {
       _board.resize(_startW * d.scale);
@@ -148,6 +173,7 @@ class BoardViewState extends State<BoardView>
     builder: (context, box) {
       final area = widget.padding.deflateRect(Offset.zero & box.biggest);
       return Listener(
+        onPointerSignal: _onSignal,
         onPointerDown: (_) => _fingersChanged(1),
         onPointerUp: (_) => _fingersChanged(-1),
         onPointerCancel: (_) => _fingersChanged(-1),

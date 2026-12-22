@@ -71,8 +71,12 @@ final class NativeBridge: NSObject, UIPrintInteractionControllerDelegate {
           message: "Printing is not available on this device. Use Share instead.", details: nil))
       return
     }
-    let points: CGFloat = 72 / 25.4
-    paperSize = CGSize(width: number("pageWmm") * points, height: number("pageHmm") * points)
+    let file = URL(fileURLWithPath: path)
+    guard let page = CGPDFDocument(file as CFURL)?.page(at: 1) else {
+      result(FlutterError(code: "print_failed", message: "This PDF could not be read.", details: nil))
+      return
+    }
+    paperSize = page.getBoxRect(.mediaBox).size
 
     let info = UIPrintInfo.printInfo()
     info.jobName = args["name"] as? String ?? "Image Tiles"
@@ -83,7 +87,7 @@ final class NativeBridge: NSObject, UIPrintInteractionControllerDelegate {
     let controller = UIPrintInteractionController.shared
     controller.printInfo = info
     controller.delegate = self
-    controller.printingItem = URL(fileURLWithPath: path)
+    controller.printingItem = file
 
     let view = UIApplication.shared.connectedScenes
       .compactMap { ($0 as? UIWindowScene)?.windows.first(where: \.isKeyWindow) }.first

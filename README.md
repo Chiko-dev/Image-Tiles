@@ -12,8 +12,16 @@ stays on your device; the page never uploads it.
 1. Open an image from Photos or Files. The installed apps also accept images
    shared from other apps.
 2. Stretch it with two fingers. New sheets appear by themselves and the view
-   zooms out to show them all. The slider does the same.
-3. Print, share or save. You get one PDF with one page per sheet.
+   zooms out to show them all. The slider does the same, and so does the mouse
+   wheel on a computer.
+3. Press Export, enter the client's name and the tattoo date, then save, print or
+   share. You get one PDF with one page per sheet.
+
+Every saved export gets its own folder, such as `Anna - 2026-12-24`, inside the
+export folder you pick with the button next to Export. The folder button beside
+the slider lists them. Safari cannot write to a folder, so on an iPad the website
+keeps exports in the browser; use Print or share, then Save to Files, to keep a
+copy outside it.
 
 ## Quality
 

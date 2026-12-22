@@ -5,12 +5,15 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../engine/export_name.dart';
 import '../engine/paper.dart';
 import '../engine/source_image.dart';
+import '../platform/exports.dart' as exports;
 import '../platform/platform.dart' as platform;
 import 'artwork.dart';
 import 'board.dart';
 import 'board_view.dart';
+import 'export_sheets.dart';
 import 'paper_picker.dart';
 import 'sheet_slider.dart';
 import 'theme.dart';
@@ -134,52 +137,105 @@ class HomePageState extends State<HomePage> {
         '${_baseName(art.name)} - ${layout.cols}x${layout.rows} '
         '${layout.sheet.paper.name}.pdf';
     final anchor = _exportAnchor;
-    try {
+    await _attempt(() async {
       final sheets = layout.count == 1 ? '1 sheet' : '${layout.count} sheets';
-      setState(() => _busy = 'Making $sheets');
-      final Uint8List pdf;
-      try {
-        pdf = await art.export(layout);
-      } finally {
-        if (mounted) setState(() => _busy = null);
-      }
+      final pdf = await _whileBusy('Making $sheets', () => art.export(layout));
       if (!mounted) return;
-      final action = await showModalBottomSheet<_ExportAction>(
-        context: context,
-        showDragHandle: true,
-        backgroundColor: Tint.panel,
-        constraints: const BoxConstraints(maxWidth: 520),
-        isScrollControlled: true,
-        builder: (context) => _ExportMenu(board: board, inches: _inches),
+      final choice = await showPanel<ExportChoice>(
+        context,
+        ExportPanel(
+          heading: layout.count == 1
+              ? '1 ${layout.sheet.paper.name} sheet'
+              : '${layout.count} ${layout.sheet.paper.name} sheets',
+          size: formatSize(layout.artW, layout.artH, inches: _inches),
+          artName: _baseName(art.name),
+        ),
       );
-      switch (action) {
-        case _ExportAction.print:
-          await platform.printPdf(pdf, name, layout, anchor);
-        case _ExportAction.share:
+      switch (choice?.action) {
+        case ExportAction.save:
+          await _save(choice!.folder, name, pdf);
+        case ExportAction.print:
+          await platform.printPdf(pdf, name, anchor);
+        case ExportAction.share:
           await platform.sharePdf(pdf, name, anchor);
-        case _ExportAction.save:
-          if (await platform.savePdf(pdf, name)) _say('Saved $name');
+        case ExportAction.download:
+          platform.downloadPdf(pdf, name);
         case null:
           break;
       }
+    });
+  }
+
+  Future<void> _save(String folder, String file, Uint8List pdf) async {
+    if (await exports.folderName() == null && !await exports.chooseFolder()) {
+      _say('Not saved. Choose a folder for your exports first.');
+      return;
+    }
+    final saved = await _whileBusy(
+      'Saving',
+      () => exports.saveExport(folder, file, pdf),
+    );
+    _say('Saved in the folder $saved');
+  }
+
+  void _showExports() {
+    unawaited(
+      showPanel<void>(
+        context,
+        ExportsPanel(
+          onAction: (export, action) => _attempt(() async {
+            final anchor = _exportAnchor;
+            switch (action) {
+              case SavedAction.open:
+                await platform.openPdf(exports.readExport(export));
+              case SavedAction.print:
+                final pdf = await exports.readExport(export);
+                await platform.printPdf(pdf, export.file, anchor);
+              case SavedAction.share:
+                final pdf = await exports.readExport(export);
+                await platform.sharePdf(pdf, export.file, anchor);
+            }
+          }),
+          onBrowse: () => _attempt(() async {
+            final picked = await exports.browseFolder();
+            if (picked != null) await platform.openPdf(Future.value(picked.$2));
+          }),
+        ),
+      ),
+    );
+  }
+
+  Future<T> _whileBusy<T>(String text, Future<T> Function() work) async {
+    setState(() => _busy = text);
+    try {
+      return await work();
+    } finally {
+      if (mounted) setState(() => _busy = null);
+    }
+  }
+
+  /// Turns anything that goes wrong into a message the user can act on.
+  Future<void> _attempt(Future<void> Function() work) async {
+    try {
+      await work();
     } on ImageProblem catch (e) {
       _say(e.message);
     } on PlatformException catch (e) {
       _say(e.message ?? 'That did not work. Try Share instead.');
-    } on Exception {
+    } on Object {
       _say(
-        'The sheets could not be made. Check that your device has free space.',
+        'That did not work. Check the export folder in the options next to '
+        'Export, and that there is free space.',
       );
     }
   }
 
   static String _baseName(String name) {
     final dot = name.lastIndexOf('.');
-    final base = (dot > 0 ? name.substring(0, dot) : name)
-        .replaceAll(RegExp(r'[\\/:*?"<>|\x00-\x1F]'), ' ')
-        .trim();
-    if (base.isEmpty) return 'Image Tiles';
-    return base.length > 60 ? base.substring(0, 60).trim() : base;
+    return safeFileName(
+      dot > 0 ? name.substring(0, dot) : name,
+      fallback: 'Image Tiles',
+    );
   }
 
   // Interface ---------------------------------------------------------------
@@ -188,7 +244,13 @@ class HomePageState extends State<HomePage> {
     if (!mounted) return;
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: Text(message)));
+      ..showSnackBar(
+        SnackBar(
+          content: Text(message),
+          // Above the controls, so that the exports button stays reachable.
+          margin: const EdgeInsets.fromLTRB(16, 0, 16, 124),
+        ),
+      );
   }
 
   void _choosePaper() => showModalBottomSheet<void>(
@@ -296,31 +358,39 @@ class HomePageState extends State<HomePage> {
     padding: const EdgeInsets.fromLTRB(12, 10, 12, 0),
     child: Row(
       children: [
-        Expanded(
-          child: Align(
-            alignment: Alignment.centerLeft,
-            heightFactor: 1,
-            child: FilledButton.tonalIcon(
-              onPressed: _choosePaper,
-              style: _quiet,
-              icon: const Icon(Icons.description_outlined, size: 20),
-              label: Text(board.sheet.paper.name),
-            ),
-          ),
+        FilledButton.tonalIcon(
+          onPressed: _choosePaper,
+          style: _quiet,
+          icon: const Icon(Icons.description_outlined, size: 20),
+          label: Text(board.sheet.paper.name),
         ),
-        if (board.art != null)
-          _DetailPill(ppi: board.ppi, onTap: _explainDetail),
         Expanded(
-          child: Align(
-            alignment: Alignment.centerRight,
-            heightFactor: 1,
-            child: FilledButton(
-              key: _exportKey,
-              onPressed: board.art == null ? null : _export,
-              style: FilledButton.styleFrom(minimumSize: const Size(48, 48)),
-              child: const Text('Export'),
-            ),
+          child: board.art == null
+              ? const SizedBox.shrink()
+              : FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: _DetailPill(ppi: board.ppi, onTap: _explainDetail),
+                ),
+        ),
+        IconButton.filled(
+          onPressed: () => showPanel<void>(context, const ExportOptions()),
+          tooltip: 'Export options',
+          style: IconButton.styleFrom(
+            backgroundColor: Tint.panel,
+            foregroundColor: Tint.text,
+            minimumSize: const Size(48, 48),
           ),
+          icon: const Icon(Icons.tune),
+        ),
+        const SizedBox(width: 8),
+        FilledButton(
+          key: _exportKey,
+          onPressed: board.art == null ? null : _export,
+          style: FilledButton.styleFrom(
+            minimumSize: const Size(48, 48),
+            padding: const EdgeInsets.symmetric(horizontal: 18),
+          ),
+          child: const Text('Export'),
         ),
       ],
     ),
@@ -336,9 +406,11 @@ class HomePageState extends State<HomePage> {
   Widget _bottomBar() => Padding(
     padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
     child: ConstrainedBox(
-      constraints: const BoxConstraints(maxWidth: 620),
+      constraints: const BoxConstraints(maxWidth: 700),
       child: Row(
         children: [
+          _corner('Exports', Icons.folder_open_outlined, _showExports),
+          const SizedBox(width: 8),
           Expanded(
             child: DecoratedBox(
               decoration: BoxDecoration(
@@ -361,25 +433,29 @@ class HomePageState extends State<HomePage> {
               ),
             ),
           ),
-          const SizedBox(width: 10),
-          IconButton.filled(
-            onPressed: _choose,
-            tooltip: 'Open an image',
-            iconSize: 28,
-            style: IconButton.styleFrom(
-              backgroundColor: Tint.panel,
-              foregroundColor: Tint.accent,
-              minimumSize: const Size(64, 64),
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(18),
-              ),
-            ),
-            icon: const Icon(Icons.add_photo_alternate_outlined),
-          ),
+          const SizedBox(width: 8),
+          _corner('Open an image', Icons.add_photo_alternate_outlined, _choose),
         ],
       ),
     ),
   );
+
+  Widget _corner(String label, IconData icon, VoidCallback onPressed) {
+    final side = MediaQuery.sizeOf(context).width < 430 ? 52.0 : 64.0;
+    return IconButton.filled(
+      onPressed: onPressed,
+      tooltip: label,
+      iconSize: 28,
+      style: IconButton.styleFrom(
+        backgroundColor: Tint.panel,
+        foregroundColor: Tint.accent,
+        minimumSize: Size(side, 64),
+        padding: EdgeInsets.zero,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+      ),
+      icon: Icon(icon),
+    );
+  }
 
   Widget _summary() {
     final n = board.count;
@@ -449,93 +525,6 @@ class _DetailPill extends StatelessWidget {
       ),
     );
   }
-}
-
-enum _ExportAction { print, share, save }
-
-class _ExportMenu extends StatelessWidget {
-  const _ExportMenu({required this.board, required this.inches});
-
-  final Board board;
-  final bool inches;
-
-  @override
-  Widget build(BuildContext context) {
-    final n = board.count;
-    final paper = board.sheet.paper.name;
-    return SafeArea(
-      child: SingleChildScrollView(
-        padding: const EdgeInsets.only(bottom: 12),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    n == 1 ? '1 $paper sheet' : '$n $paper sheets',
-                    style: const TextStyle(
-                      fontSize: 20,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                  const SizedBox(height: 6),
-                  Text(
-                    'Prints at ${formatSize(board.artW, board.artH, inches: inches)} in '
-                    'full original quality. If your printer asks about size, choose '
-                    '100% or Actual size, not Fit to page.',
-                    style: const TextStyle(color: Tint.muted, height: 1.4),
-                  ),
-                ],
-              ),
-            ),
-            if (platform.canPrint)
-              _tile(
-                context,
-                _ExportAction.print,
-                Icons.print_outlined,
-                'Print',
-                'Send straight to a printer',
-              ),
-            if (platform.canShare)
-              _tile(
-                context,
-                _ExportAction.share,
-                Icons.ios_share,
-                platform.canPrint ? 'Share' : 'Print or share',
-                platform.canPrint
-                    ? 'Send the PDF to another app or person'
-                    : 'Choose Print, or send the PDF to another app',
-              ),
-            _tile(
-              context,
-              _ExportAction.save,
-              Icons.download_outlined,
-              'Save to device',
-              'One PDF, one page per sheet',
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  static Widget _tile(
-    BuildContext context,
-    _ExportAction action,
-    IconData icon,
-    String title,
-    String detail,
-  ) => ListTile(
-    contentPadding: const EdgeInsets.symmetric(horizontal: 20),
-    leading: Icon(icon),
-    title: Text(title),
-    subtitle: Text(detail),
-    onTap: () => Navigator.pop(context, action),
-  );
 }
 
 class _Busy extends StatelessWidget {

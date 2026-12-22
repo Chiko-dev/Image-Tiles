@@ -1,8 +1,10 @@
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image_tiles/main.dart';
+import 'package:image_tiles/src/platform/exports_io.dart';
 import 'package:image_tiles/src/ui/board_view.dart';
 import 'package:image_tiles/src/ui/home_page.dart';
 import 'package:image_tiles/src/ui/sheet_slider.dart';
@@ -156,5 +158,73 @@ void main() {
     expect(home.board.sheet.paper.name, 'A3');
     expect(home.board.artW, closeTo(w, w * 0.03));
     expect(home.board.count, lessThan(9));
+  });
+
+  testWidgets('scrolling the mouse wheel resizes the art', (t) async {
+    final home = await start(t);
+    final spot = t.getCenter(find.byType(BoardView));
+    Future<void> scroll(double dy) async {
+      t.binding.handlePointerEvent(
+        PointerScrollEvent(position: spot, scrollDelta: Offset(0, dy)),
+      );
+      await t.pump(const Duration(milliseconds: 16));
+    }
+
+    for (var i = 0; i < 5; i++) {
+      await scroll(-100);
+    }
+    expect(home.board.count, greaterThanOrEqualTo(4));
+    for (var i = 0; i < 12; i++) {
+      await scroll(100);
+    }
+    expect(home.board.count, 1);
+    final full = home.board.plan!.stops.first.artW;
+    home.board.resize(full);
+    // A trackpad sends many tiny steps; they must not get stuck on a full sheet.
+    for (var i = 0; i < 60; i++) {
+      await scroll(-3);
+    }
+    expect(home.board.artW, greaterThan(full * 1.2));
+    await t.pumpAndSettle();
+  });
+
+  testWidgets('each export goes into its own client folder', (t) async {
+    final dir = Directory.systemTemp.createTempSync('image_tiles_exports');
+    testFolder = dir;
+    addTearDown(() {
+      testFolder = null;
+      dir.deleteSync(recursive: true);
+    });
+    await start(t);
+
+    Future<void> settle() async {
+      for (var i = 0; i < 25; i++) {
+        await t.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)),
+        );
+        await t.pump(const Duration(milliseconds: 200));
+      }
+    }
+
+    for (var i = 0; i < 2; i++) {
+      await t.tap(find.text('Export'));
+      await settle();
+      await t.enterText(find.byType(TextField), 'Anna / Kyiv');
+      await t.pump();
+      await t.tap(find.text('Save export'));
+      await settle();
+    }
+    final now = DateTime.now();
+    final day =
+        '${now.year}-${'${now.month}'.padLeft(2, '0')}-${'${now.day}'.padLeft(2, '0')}';
+    final folders = dir.listSync().map((f) => f.path.split('/').last).toSet();
+    expect(folders, {'Anna Kyiv - $day', 'Anna Kyiv - $day (2)'});
+    final file = File('${dir.path}/Anna Kyiv - $day/art - 1x1 A4.pdf');
+    expect(file.readAsBytesSync().take(5), '%PDF-'.codeUnits);
+
+    await t.tap(find.byTooltip('Exports'));
+    await settle();
+    expect(find.text('Anna Kyiv - $day'), findsOneWidget);
+    expect(find.text('Anna Kyiv - $day (2)'), findsOneWidget);
   });
 }

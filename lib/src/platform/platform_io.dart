@@ -23,6 +23,12 @@ const canPrint = true;
 /// Whether [sharePdf] works.
 bool get canShare => true;
 
+/// Whether [openPdf] works.
+const canOpen = false;
+
+/// Whether to offer [downloadPdf].
+const canDownload = false;
+
 Future<(String, Uint8List)?> pickImage({required bool photos}) async {
   final picked = await FilePicker.pickFile(
     type: photos ? FileType.image : FileType.any,
@@ -92,19 +98,11 @@ Future<Uint8List> makePdf(
 );
 
 /// Opens the system print dialog with the finished file, unchanged.
-Future<void> printPdf(
-  Uint8List pdf,
-  String name,
-  TileLayout layout,
-  Rect anchor,
-) async {
+Future<void> printPdf(Uint8List pdf, String name, Rect anchor) async {
   final file = await _temporaryPdf(pdf, name);
   await _channel.invokeMethod<void>('print', {
     'path': file.path,
     'name': name,
-    'pageWmm': layout.sheet.pageW,
-    'pageHmm': layout.sheet.pageH,
-    'pages': layout.count,
     'x': anchor.left,
     'y': anchor.top,
     'w': anchor.width,
@@ -122,14 +120,11 @@ Future<void> sharePdf(Uint8List pdf, String name, Rect anchor) async {
   );
 }
 
-/// Returns false when the user cancels.
-Future<bool> savePdf(Uint8List pdf, String name) async =>
-    await FilePicker.saveFile(
-      fileName: name,
-      mimeType: 'application/pdf',
-      bytes: pdf,
-    ) !=
-    null;
+void downloadPdf(Uint8List pdf, String name) =>
+    throw UnsupportedError('Only used in a browser');
+
+Future<void> openPdf(Future<Uint8List> pdf) =>
+    throw UnsupportedError('Only used in a browser');
 
 Future<File> _temporaryPdf(Uint8List pdf, String name) async {
   final dir = Directory('${(await getTemporaryDirectory()).path}/sheets');
