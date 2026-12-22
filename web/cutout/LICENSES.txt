@@ -1,0 +1,11 @@
+isnet-896.onnx
+  IS-Net "general use" weights from Highly Accurate Dichotomous Image
+  Segmentation (DIS) by Xuebin Qin and others,
+  https://github.com/xuebinqin/DIS, Apache License 2.0.
+  Changed for this site: weights stored as 8-bit numbers, input size 896 x 896,
+  and only the final output kept. tool/shrink_cutout_model.py does this.
+  License: https://www.apache.org/licenses/LICENSE-2.0
+
+ort.wasm.bundle.min.mjs, ort-wasm-simd-threaded.wasm
+  ONNX Runtime Web 1.31.1, Copyright (c) Microsoft Corporation, MIT License.
+  https://github.com/microsoft/onnxruntime/blob/main/LICENSE

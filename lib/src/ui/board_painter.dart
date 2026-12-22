@@ -3,6 +3,7 @@ import 'dart:ui' as ui;
 
 import 'package:material_ui/material_ui.dart';
 
+import '../engine/join_marks.dart';
 import '../engine/layout.dart';
 import '../engine/outline.dart';
 import '../engine/paper.dart';
@@ -29,6 +30,7 @@ class BoardFrame {
     this.dy = 0,
     this.angle = 0,
     this.outline,
+    this.ink,
   });
 
   final Sheet sheet;
@@ -44,6 +46,28 @@ class BoardFrame {
 
   /// Where the drawing is, to show the cut lines around it.
   final Outline? outline;
+
+  /// Where the art is light, to put the marks there.
+  final InkMap? ink;
+
+  /// The marks that will be printed where sheets meet, once none of them is
+  /// moving in or out.
+  List<JoinMark> get marks => cols != cols.round() || rows != rows.round()
+      ? const []
+      : placeJoinMarks(
+          TileLayout(
+            sheet: sheet,
+            cols: cols.round(),
+            rows: rows.round(),
+            artW: artW,
+            artH: artH,
+            artLeft: (cols * sheet.cellW - artW) / 2 + dx,
+            artTop: (rows * sheet.cellH - artH) / 2 + dy,
+            angle: angle,
+            outline: outline,
+            ink: ink,
+          ),
+        );
 
   static const gap = 6.0;
 
@@ -105,8 +129,8 @@ class BoardFrame {
       dx + (b.left + b.right) / 2,
       dy + (b.top + b.bottom) / 2,
     );
-    final halfW = cols * sheet.cellW / 2 + sheet.marginMm;
-    final halfH = rows * sheet.cellH / 2 + sheet.marginMm;
+    final halfW = cols * sheet.cellW / 2 + sheet.edgeMm;
+    final halfH = rows * sheet.cellH / 2 + sheet.edgeMm;
     double room(double at, double way, double half) => way.abs() < 1e-9
         ? double.infinity
         : math.max(0, (half - at * way.sign) / way.abs());
@@ -193,6 +217,7 @@ class BoardPainter extends CustomPainter {
   final ValueGetter<bool>? grips;
 
   CutBox? _cut;
+  List<JoinMark> _marks = const [];
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -210,6 +235,7 @@ class BoardPainter extends CustomPainter {
             dy: f.dy,
             angle: f.angle,
           );
+    _marks = _cut == null ? const [] : f.marks;
     final s = f.sheet;
     final k = f.scaleIn(area.size);
     final pageW = s.pageW * k, pageH = s.pageH * k;
@@ -268,7 +294,15 @@ class BoardPainter extends CustomPainter {
       Paint()..color = Colors.white.withValues(alpha: presence),
     );
 
-    final cell = page.deflate(s.marginMm * k);
+    final cell = page.deflate(s.edgeMm * k);
+    // Sheets that overlap also print a strip of their neighbours' art.
+    final strip = s.overlapMm / 2 * k;
+    final window = Rect.fromLTRB(
+      cell.left - (col > 0 ? strip : 0),
+      cell.top - (row > 0 ? strip : 0),
+      cell.right + (col < f.cols.ceil() - 1 ? strip : 0),
+      cell.bottom + (row < f.rows.ceil() - 1 ? strip : 0),
+    );
     // Centre of the whole poster, seen from this sheet.
     final origin = Offset(
       cell.left + (f.cols / 2 - col) * s.cellW * k,
@@ -291,7 +325,7 @@ class BoardPainter extends CustomPainter {
       );
     } else {
       canvas.save();
-      canvas.clipRect(cell);
+      canvas.clipRect(window);
       _turnAround(canvas, center, f.angle);
       canvas.drawImageRect(
         picture,
@@ -307,8 +341,9 @@ class BoardPainter extends CustomPainter {
           ..color = Colors.black.withValues(alpha: presence),
       );
       canvas.restore();
+      if (strip > 0) _paintStrips(canvas, window, cell, strip, presence);
       if (showOutline) {
-        _paintOutline(canvas, cell, center, f.angle, art, presence);
+        _paintOutline(canvas, window, center, f.angle, art, presence);
       }
     }
     final piece = _cut?.piece(col, row, f.cols, f.rows, s);
@@ -324,6 +359,13 @@ class BoardPainter extends CustomPainter {
         cutDashMm * k,
         presence,
       );
+    }
+    for (final mark in _marks) {
+      if (!mark.isOn(col, row)) continue;
+      final at =
+          cell.topLeft +
+          Offset(mark.x - col * s.cellW, mark.y - row * s.cellH) * k;
+      _paintMark(canvas, at, mark, k);
     }
     _paintLabel(canvas, page, cell, col, row, presence, f);
   }
@@ -352,6 +394,56 @@ class BoardPainter extends CustomPainter {
         ..color = Tint.accent.withValues(alpha: 0.8 * presence),
     );
     canvas.restore();
+  }
+
+  /// Tints the strips that two sheets share. This is not printed.
+  static void _paintStrips(
+    Canvas canvas,
+    Rect window,
+    Rect cell,
+    double strip,
+    double presence,
+  ) {
+    final paint = Paint()
+      ..color = Tint.accent.withValues(alpha: 0.16 * presence);
+    final inner = Rect.fromLTRB(
+      window.left < cell.left ? cell.left + strip : window.left,
+      window.top < cell.top ? cell.top + strip : window.top,
+      window.right > cell.right ? cell.right - strip : window.right,
+      window.bottom > cell.bottom ? cell.bottom - strip : window.bottom,
+    );
+    canvas.drawPath(
+      Path()
+        ..fillType = PathFillType.evenOdd
+        ..addRect(window)
+        ..addRect(inner),
+      paint,
+    );
+  }
+
+  /// A mark, larger than in print when it would be too small to see.
+  static void _paintMark(Canvas canvas, Offset at, JoinMark mark, double k) {
+    final scale = math.max(k, 1.7);
+    canvas.drawPoints(
+      ui.PointMode.lines,
+      [
+        for (final (x1, y1, x2, y2) in mark.lines) ...[
+          at + Offset(x1, y1) * scale,
+          at + Offset(x2, y2) * scale,
+        ],
+      ],
+      Paint()
+        ..strokeCap = StrokeCap.round
+        ..strokeWidth = math.max(0.8, JoinMark.lineMm * scale)
+        ..color = mark.tone == JoinMark.lightTone
+            ? const Color(0xFF55555E)
+            : Color.from(
+                alpha: 1,
+                red: mark.tone,
+                green: mark.tone,
+                blue: mark.tone,
+              ),
+    );
   }
 
   /// The dashes that will be printed around the drawing.

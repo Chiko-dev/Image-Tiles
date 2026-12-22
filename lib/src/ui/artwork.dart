@@ -2,6 +2,8 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
+import '../engine/cutout.dart' show hasBlankBackground;
+import '../engine/join_marks.dart';
 import '../engine/layout.dart';
 import '../engine/outline.dart';
 import '../engine/pdf_export.dart';
@@ -32,6 +34,9 @@ class Artwork {
   /// Where the drawing is, without the blank paper around it.
   late final Outline outline;
 
+  /// Where the art is light and dark.
+  late final InkMap ink;
+
   final String name;
   final Uint8List _bytes;
 
@@ -59,7 +64,7 @@ class Artwork {
         _previewSide,
       );
       final art = Artwork._(name, bytes, source, preview, w, h);
-      art.outline = await art._findOutline();
+      await art._study();
       return art;
     } on Object {
       throw ImageProblem(
@@ -111,6 +116,17 @@ class Artwork {
     name,
   );
 
+  /// The subject of the same picture on white, at the same size.
+  Future<Artwork> withoutBackground(void Function(double) onProgress) async {
+    final pixels = await _decode(_tooLargeForCutout);
+    if (hasBlankBackground(pixels)) {
+      throw const ImageProblem(
+        'This art already has a blank background, so nothing was changed.',
+      );
+    }
+    return open(await platform.cutOut(pixels, onProgress), name);
+  }
+
   bool _redraws(TileLayout layout, double sharpen) =>
       sharpen > 0 && sharpenFactor(pixelW, pixelH, layout.artW) != null;
 
@@ -128,13 +144,15 @@ class Artwork {
     return pixels;
   }
 
-  Future<Outline> _findOutline() async {
+  Future<void> _study() async {
     final w = preview.width, h = preview.height;
     final scale = math.min(1.0, 2048 / math.max(w, h));
     final smallW = math.max(1, (w * scale).round());
     final smallH = math.max(1, (h * scale).round());
     final all = ui.Rect.fromLTWH(0, 0, w.toDouble(), h.toDouble());
-    return findOutline(await _pixels(all, smallW, smallH), smallW, smallH);
+    final small = await _pixels(all, smallW, smallH);
+    outline = findOutline(small, smallW, smallH);
+    ink = InkMap.of(small, smallW, smallH);
   }
 
   /// The square with the most line work in it, for a close-up.
@@ -219,6 +237,9 @@ class Artwork {
 
   static const _tooLargeForStencil =
       'This image is too large to turn into a stencil on this device.';
+
+  static const _tooLargeForCutout =
+      'This image is too large to remove its background on this device.';
 
   static const _tooLargeForPng =
       'This image is too large to cut into PNG images on this device. Choose PDF instead.';

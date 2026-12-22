@@ -42,6 +42,7 @@ class Sheet {
     this.paper = PaperSize.a4,
     this.landscape = false,
     this.marginMm = defaultMarginMm,
+    this.overlapMm = 0,
   });
 
   static const defaultMarginMm = 5.0;
@@ -50,15 +51,28 @@ class Sheet {
   final bool landscape;
   final double marginMm;
 
+  /// How wide a strip of art two neighbouring sheets both print. Each of them
+  /// gives half of it from the edge of its own room.
+  final double overlapMm;
+  static const joinOverlapMm = 10.0;
+
+  /// From the edge of the paper to where the next sheet takes over.
+  double get edgeMm => marginMm + overlapMm / 2;
+
   double get pageW => landscape ? paper.longMm : paper.shortMm;
   double get pageH => landscape ? paper.shortMm : paper.longMm;
-  double get cellW => pageW - 2 * marginMm;
-  double get cellH => pageH - 2 * marginMm;
+  double get cellW => pageW - 2 * edgeMm;
+  double get cellH => pageH - 2 * edgeMm;
 
-  Sheet copyWith({PaperSize? paper, bool? landscape, double? marginMm}) =>
-      Sheet(
-        paper: paper ?? this.paper,
-        landscape: landscape ?? this.landscape,
-        marginMm: marginMm ?? this.marginMm,
-      );
+  Sheet copyWith({
+    PaperSize? paper,
+    bool? landscape,
+    double? marginMm,
+    double? overlapMm,
+  }) => Sheet(
+    paper: paper ?? this.paper,
+    landscape: landscape ?? this.landscape,
+    marginMm: marginMm ?? this.marginMm,
+    overlapMm: overlapMm ?? this.overlapMm,
+  );
 }

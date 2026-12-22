@@ -126,6 +126,14 @@ Future<List<Uint8List>> makePngs(
 Future<Uint8List> makeStencil(DecodedPixels pixels, StencilStyle style) =>
     Isolate.run(() => engine.makeStencil(pixels, style));
 
+/// Whether [cutOut] works. The installed apps do not have it yet.
+const canCutOut = false;
+
+Future<Uint8List> cutOut(
+  DecodedPixels pixels,
+  void Function(double) onProgress,
+) => throw UnsupportedError('Only available on the website');
+
 /// Opens the system print dialog with the finished file, unchanged.
 Future<void> printPdf(ExportFile pdf, Rect anchor) async {
   final file = (await _temporary([pdf])).single;

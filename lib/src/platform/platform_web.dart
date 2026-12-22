@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:js_interop';
 import 'dart:math' as math;
@@ -6,8 +7,9 @@ import 'dart:ui' as ui;
 import 'dart:ui_web' as ui_web;
 
 import 'package:file_picker/file_picker.dart';
-import 'package:web/web.dart';
+import 'package:web/web.dart' hide Float32List;
 
+import '../engine/cutout.dart' as cutout;
 import '../engine/layout.dart';
 import '../engine/export_name.dart';
 import '../engine/pdf_export.dart';
@@ -151,6 +153,62 @@ Future<List<Uint8List>> makePngs(
 Future<Uint8List> makeStencil(DecodedPixels pixels, StencilStyle style) async {
   await Future<void>.delayed(const Duration(milliseconds: 60));
   return engine.makeStencil(pixels, style);
+}
+
+/// Whether [cutOut] works.
+const canCutOut = true;
+
+/// Takes the background away. Returns a PNG file.
+///
+/// The first time, the browser downloads what this needs from this website and
+/// keeps it. [onProgress] follows that from 0 to 1. The art itself stays here.
+Future<Uint8List> cutOut(
+  DecodedPixels pixels,
+  void Function(double) onProgress,
+) async {
+  await Future<void>.delayed(const Duration(milliseconds: 60));
+  final input = cutout.cutoutInput(pixels);
+  final found = Completer<Float32List>();
+  void fail() {
+    if (found.isCompleted) return;
+    found.completeError(
+      const ImageProblem(
+        'The background could not be removed. Check your internet connection, '
+        'close other tabs, and try again.',
+      ),
+    );
+  }
+
+  // A worker keeps the page moving. Ending it also frees all its memory.
+  final worker = Worker(
+    'cutout/worker.mjs'.toJS,
+    WorkerOptions(type: 'module'),
+  );
+  worker
+    ..onerror = ((Event _) => fail()).toJS
+    ..onmessage = ((MessageEvent event) {
+      final reply = event.data! as _CutoutReply;
+      if (reply.progress != null) {
+        onProgress(reply.progress!);
+      } else if (reply.mask != null) {
+        found.complete(reply.mask!.toDart);
+      } else {
+        console.warn(reply.error?.toJS);
+        fail();
+      }
+    }).toJS
+    ..postMessage(input.toJS);
+  try {
+    return await cutout.cutOut(pixels, await found.future);
+  } finally {
+    worker.terminate();
+  }
+}
+
+extension type _CutoutReply(JSObject _) implements JSObject {
+  external double? get progress;
+  external JSFloat32Array? get mask;
+  external String? get error;
 }
 
 Future<void> printPdf(ExportFile pdf, ui.Rect anchor) =>

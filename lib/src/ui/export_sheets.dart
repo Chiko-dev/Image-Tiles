@@ -49,6 +49,8 @@ class ExportPanel extends StatefulWidget {
     required this.size,
     required this.artName,
     required this.stencil,
+    required this.cutout,
+    required this.overlaps,
     required this.sharpened,
     required this.exactPng,
     required this.format,
@@ -60,6 +62,10 @@ class ExportPanel extends StatefulWidget {
   final String size;
   final String artName;
   final bool stencil;
+  final bool cutout;
+
+  /// Whether there are matching marks to explain.
+  final bool overlaps;
   final bool sharpened;
 
   /// Whether PNG sheets can hold the art's own pixels.
@@ -149,6 +155,7 @@ class _ExportPanelState extends State<ExportPanel> {
           const SizedBox(height: 6),
           Text(
             'Prints at ${widget.size}, '
+            '${widget.cutout ? 'without its background, ' : ''}'
             '${widget.stencil ? 'as a stencil, ' : ''}'
             '${widget.sharpened
                 ? 'sharpened'
@@ -158,6 +165,15 @@ class _ExportPanelState extends State<ExportPanel> {
             'If your printer asks about size, choose 100% or Actual size, not Fit to page.',
             style: _note,
           ),
+          if (widget.overlaps) ...[
+            const SizedBox(height: 10),
+            const Text(
+              'Cut along the dashed lines. Start with A1 and lay each next '
+              'sheet over the edge of the one before, 1 on 1 and 2 on 2, then '
+              'tape.',
+              style: _note,
+            ),
+          ],
           const SizedBox(height: 16),
           SegmentedButton<ExportFormat>(
             showSelectedIcon: false,

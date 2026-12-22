@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'join_marks.dart';
 import 'outline.dart';
 import 'paper.dart';
 
@@ -191,6 +192,9 @@ class CutBox {
   /// The part on one sheet, from the top left of its printable area, or null
   /// when nothing is drawn there. Sides that meet the next sheet are exactly 0
   /// or the size of that area.
+  ///
+  /// When sheets overlap, the piece keeps a tab of repeated art on its right and
+  /// bottom, for the next sheet to lie on.
   ({double left, double top, double right, double bottom})? piece(
     int col,
     int row,
@@ -202,11 +206,14 @@ class CutBox {
     final y = (row - rows / 2) * sheet.cellH;
     double within(double v, double size) =>
         v < 1e-3 ? 0 : (v > size - 1e-3 ? size : v);
+    final tab = sheet.overlapMm / 2;
+    double withTab(double v, double size) =>
+        v > size + 1e-3 ? math.min(v, size + tab) : within(v, size);
     final piece = (
       left: within(left - x, sheet.cellW),
       top: within(top - y, sheet.cellH),
-      right: within(right - x, sheet.cellW),
-      bottom: within(bottom - y, sheet.cellH),
+      right: withTab(right - x, sheet.cellW),
+      bottom: withTab(bottom - y, sheet.cellH),
     );
     return piece.right - piece.left < 0.5 || piece.bottom - piece.top < 0.5
         ? null
@@ -229,6 +236,7 @@ class TileLayout {
     required this.artTop,
     this.angle = 0,
     this.outline,
+    this.ink,
   });
 
   final Sheet sheet;
@@ -246,6 +254,23 @@ class TileLayout {
 
   /// Where the drawing is. Without it no cut lines are printed.
   final Outline? outline;
+
+  /// Where the art is light, to put the marks there.
+  final InkMap? ink;
+
+  /// How much of the overlap a sheet prints past each side of its own part.
+  ({double left, double top, double right, double bottom}) extra(
+    int col,
+    int row,
+  ) {
+    final strip = sheet.overlapMm / 2;
+    return (
+      left: col > 0 ? strip : 0,
+      top: row > 0 ? strip : 0,
+      right: col < cols - 1 ? strip : 0,
+      bottom: row < rows - 1 ? strip : 0,
+    );
+  }
 
   ({double left, double top, double right, double bottom})? cutPiece(
     int col,
@@ -288,7 +313,7 @@ class TileLayout {
 
   /// Artwork position on one page, from the page's top left corner.
   (double, double) artOnPage(int col, int row) => (
-    sheet.marginMm + artLeft - col * sheet.cellW,
-    sheet.marginMm + artTop - row * sheet.cellH,
+    sheet.edgeMm + artLeft - col * sheet.cellW,
+    sheet.edgeMm + artTop - row * sheet.cellH,
   );
 }

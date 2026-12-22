@@ -22,6 +22,18 @@ and the deepest shadows. **Lines** draws only outlines, with dashed lines around
 the shadows, closer together where it is darker. Press the button again to get the
 untouched original back.
 
+**Remove background** keeps only the subject of a photo, on white. It works on
+its own or together with Stencil. The first time, the website downloads about
+60 MB for it and keeps the largest part. The photo itself never leaves the
+device. It needs a clear subject, and fine hair at the edge can get lost. The
+installed apps do not have it yet.
+
+**Matching marks** makes neighbouring sheets print the same strip of art, 10 mm
+wide, with numbered crosses on it. Cut along the dashed lines, start with A1, and
+lay each next sheet over the edge of the one before, 1 on 1 and 2 on 2. A small
+slip then leaves no white gap. The marks go where the art is lightest. Every sheet
+holds slightly less art this way.
+
 The Sharpen slider is off at the start, and then the PDF holds the original
 pixels. Turned up, it redraws large prints at up to 300 pixels per inch with firm
 edges. Lines keep their width and soft shading stays as it is, but it cannot add

@@ -61,6 +61,7 @@ class BoardViewState extends State<BoardView>
     dy: _dy.value,
     angle: _angle.value,
     outline: _board.art?.outline,
+    ink: _board.art?.ink,
   );
 
   @override

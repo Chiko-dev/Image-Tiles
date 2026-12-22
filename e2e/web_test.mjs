@@ -291,6 +291,61 @@ try {
   const [fourth] = await save('Finn');
   assert.ok(pdfImages(fourth.pdf)[0].data.equals(jpeg), 'the original did not come back');
   console.log('Stencil: exported, and the original came back untouched');
+
+  const marks = page.getByRole('button', { name: 'Matching marks' }).first();
+  await marks.click();
+  await page.waitForTimeout(1000);
+  await shot('9-marks');
+  const [joined] = await save('Hana');
+  assert.match(joined.pdf.toString('latin1'), /\n(0\.[16]|1\.0|1) G [\d.]+ w 1 J\n/, 'no marks in the PDF');
+  assert.ok(pdfImages(joined.pdf)[0].data.equals(jpeg), 'marks changed the art');
+  console.log('Matching marks: printed, art untouched');
+  await marks.click();
+
+  // A ball in front of leaves.
+  const photo = await page.evaluate(() => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 1000;
+    canvas.height = 800;
+    const c = canvas.getContext('2d');
+    let seed = 7;
+    const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+    c.fillStyle = '#7c8a72';
+    c.fillRect(0, 0, 1000, 800);
+    for (let i = 0; i < 900; i++) {
+      c.fillStyle = `hsl(${90 + random() * 40}, 20%, ${35 + random() * 25}%)`;
+      c.fillRect(random() * 1000 - 15, random() * 800 - 15, 30, 30);
+    }
+    const ball = c.createRadialGradient(440, 330, 20, 500, 400, 240);
+    ball.addColorStop(0, '#ffd9b0');
+    ball.addColorStop(1, '#b3261a');
+    c.fillStyle = ball;
+    c.beginPath();
+    c.arc(500, 400, 230, 0, 7);
+    c.fill();
+    return canvas.toDataURL('image/png').split(',')[1];
+  });
+  await openImage('ball.png', Buffer.from(photo, 'base64'));
+  const removing = Date.now();
+  await page.getByRole('button', { name: 'Remove background' }).first().click();
+  await page.waitForTimeout(500);
+  await button('Export').click({ trial: true, timeout: 300000 });
+  console.log(`Background: removed in ${Math.round((Date.now() - removing) / 1000)} s`);
+  await page.waitForTimeout(800);
+  await shot('10-cutout');
+  const [cut] = await save('Ines');
+  assert.match(cut.file, / cutout\.pdf$/);
+  const [subject] = pdfImages(cut.pdf);
+  assert.match(subject.dict, /\/Width 1000 \/Height 800/);
+  const rows = inflateSync(subject.data);
+  // Every row is stored as steps from the pixel before.
+  const colour = (x, y) => {
+    const sum = [0, 0, 0];
+    for (let i = 0; i <= x; i++) for (let n = 0; n < 3; n++) sum[n] = (sum[n] + rows[y * 3001 + 1 + i * 3 + n]) & 255;
+    return sum;
+  };
+  assert.deepEqual(colour(60, 60), [255, 255, 255], 'the background is still there');
+  assert.ok(colour(500, 400)[2] < 200, 'the subject is gone');
   assert.deepEqual(problems, []);
   assert.deepEqual(outside, [], 'the page must not contact other sites');
   console.log(`${engine}: passed`);

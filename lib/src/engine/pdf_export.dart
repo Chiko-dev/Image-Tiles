@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
+import 'join_marks.dart';
 import 'layout.dart';
 import 'png_split.dart';
 import 'sharpen.dart';
@@ -307,18 +308,21 @@ void _addPages(_PdfFile pdf, TileLayout l, int image, int orientation) {
   );
   final parent = pdf.reserve();
   final pages = <int>[];
+  final marks = placeJoinMarks(l);
   for (var row = 0; row < l.rows; row++) {
     for (var col = 0; col < l.cols; col++) {
       final (left, top) = l.artOnPage(col, row);
       final (c, sn) = turn(l.angle);
       final x = left + l.artW / 2;
       final y = s.pageH - top - l.artH / 2;
+      final extra = l.extra(col, row);
+      final window =
+          '${_pt(s.edgeMm - extra.left)} ${_pt(s.edgeMm - extra.bottom)} '
+          '${_pt(s.cellW + extra.left + extra.right)} '
+          '${_pt(s.cellH + extra.top + extra.bottom)} re W n';
       final content = StringBuffer()
         ..writeln('q')
-        ..writeln(
-          '${_pt(s.marginMm)} ${_pt(s.marginMm)} '
-          '${_pt(s.cellW)} ${_pt(s.cellH)} re W n',
-        )
+        ..writeln(window)
         ..writeln(
           '${_pt(l.artW * c)} ${_pt(-l.artW * sn)} '
           '${_pt(l.artH * sn)} ${_pt(l.artH * c)} '
@@ -328,6 +332,14 @@ void _addPages(_PdfFile pdf, TileLayout l, int image, int orientation) {
         ..writeln('${_orient(orientation)} cm /Art Do')
         ..writeln('Q');
       _addCutLines(content, l, col, row);
+      final here = marks.where((m) => m.isOn(col, row));
+      if (here.isNotEmpty) {
+        content.writeln('q $window');
+        for (final mark in here) {
+          _addMark(content, l, col, row, mark);
+        }
+        content.writeln('Q');
+      }
       if (l.count > 1 && s.marginMm >= 4) _addLabel(content, l, col, row);
       final bytes = ascii.encode(content.toString());
       final stream = pdf.addStream('', [bytes]);
@@ -369,16 +381,17 @@ String _orient(int orientation) => switch (orientation) {
 const cutDashMm = 4.0;
 
 /// Dashes around the part of the drawing on this sheet. They lie just outside
-/// it, on blank paper or in the white border, so they cover no art.
+/// it, on blank paper or in the white border, so they cover no art. Where sheets
+/// overlap they may run over the repeated strip, on the side that is cut away.
 void _addCutLines(StringBuffer out, TileLayout l, int col, int row) {
   final piece = l.cutPiece(col, row);
   if (piece == null) return;
   const width = 0.3;
   final s = l.sheet;
-  final left = s.marginMm + piece.left - width / 2;
-  final right = s.marginMm + piece.right + width / 2;
-  final top = s.pageH - s.marginMm - piece.top + width / 2;
-  final bottom = s.pageH - s.marginMm - piece.bottom - width / 2;
+  final left = s.edgeMm + piece.left - width / 2;
+  final right = s.edgeMm + piece.right + width / 2;
+  final top = s.pageH - s.edgeMm - piece.top + width / 2;
+  final bottom = s.pageH - s.edgeMm - piece.bottom - width / 2;
   out
     ..writeln('q 0.35 G ${_pt(width)} w')
     ..writeln('[${_pt(cutDashMm)} ${_pt(cutDashMm)}] 0 d');
@@ -391,6 +404,18 @@ void _addCutLines(StringBuffer out, TileLayout l, int col, int row) {
     out.writeln('${_pt(x1)} ${_pt(y1)} m ${_pt(x2)} ${_pt(y2)} l S');
   }
   out.writeln('Q');
+}
+
+void _addMark(StringBuffer out, TileLayout l, int col, int row, JoinMark mark) {
+  final s = l.sheet;
+  final x = s.edgeMm + mark.x - col * s.cellW;
+  final y = s.pageH - s.edgeMm - mark.y + row * s.cellH;
+  out.writeln('${mark.tone} G ${_pt(JoinMark.lineMm)} w 1 J');
+  for (final (x1, y1, x2, y2) in mark.lines) {
+    out.writeln(
+      '${_pt(x + x1)} ${_pt(y - y1)} m ${_pt(x + x2)} ${_pt(y - y2)} l S',
+    );
+  }
 }
 
 /// Names the sheet, inside the margin that gets cut away.

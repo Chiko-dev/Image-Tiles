@@ -16,7 +16,8 @@ class Board extends ChangeNotifier {
   Artwork? _original;
 
   // Kept, so that switching back and forth takes no time.
-  final _stencils = <StencilStyle, Artwork>{};
+  final _versions = <(bool, StencilStyle?), Artwork>{};
+  bool _cutout = false;
   StencilStyle? _stencil;
   GridPlan? _plan;
   double _artW = 0;
@@ -37,11 +38,15 @@ class Board extends ChangeNotifier {
 
   Sheet get sheet => _sheet;
 
-  /// What is on the sheets: the opened picture, or its stencil.
+  /// What is on the sheets: the opened picture, or a version made from it.
   Artwork? get art => _art;
-  Artwork? get _art => _stencil == null ? _original : _stencils[_stencil];
+  Artwork? get _art =>
+      !_cutout && _stencil == null ? _original : _versions[(_cutout, _stencil)];
 
-  /// Null while the opened picture itself is shown.
+  /// Whether the background has been taken away.
+  bool get cutout => _cutout;
+
+  /// Null while there is no stencil.
   StencilStyle? get stencil => _stencil;
   GridPlan? get plan => _plan;
   double get artW => _artW;
@@ -101,13 +106,38 @@ class Board extends ChangeNotifier {
     artTop: (rows * _sheet.cellH - artH) / 2 + artDy,
     angle: _angle % 360,
     outline: _art?.outline,
+    ink: _art?.ink,
   );
 
+  /// Whether neighbouring sheets repeat a strip of art, with marks on it.
+  bool get overlaps => _sheet.overlapMm > 0;
+
+  /// Keeps the number of sheets, so the art may get slightly smaller. Art that
+  /// filled its sheets still does afterwards.
+  void setOverlaps(bool on) {
+    final before = _plan == null ? null : _plan!.stops[stopIndex];
+    final full = before != null && fills(stopIndex);
+    _sheet = _sheet.copyWith(overlapMm: on ? Sheet.joinOverlapMm : 0);
+    if (before != null) {
+      _plan = _newPlan();
+      final stops = _plan!.stops;
+      final same = stops.indexWhere(
+        (s) => s.cols == before.cols && s.rows == before.rows,
+      );
+      final most =
+          stops[same < 0 ? _plan!.stopIndexForCount(before.count) : same].artW;
+      _artW = (full ? most : math.min(boxW, most)) / _boxPerW;
+      _clampOffset();
+    }
+    notifyListeners();
+  }
+
   void setArt(Artwork art) {
-    final old = [_original, ..._stencils.values];
-    _stencils.clear();
+    final old = [_original, ..._versions.values];
+    _versions.clear();
     _original = art;
     _stencil = null;
+    _cutout = false;
     _angle = 0;
     final b = _drawing(1);
     _sheet = _sheet.copyWith(landscape: b.right - b.left > b.bottom - b.top);
@@ -120,19 +150,40 @@ class Board extends ChangeNotifier {
     }
   }
 
-  /// Switches to a stencil of the opened picture, or with null back to it. The printed size and
-  /// the angle stay as they are.
-  Future<void> setStencil(StencilStyle? style) async {
+  /// Switches to a stencil of the picture, or with null back to it. The printed
+  /// size and the angle stay as they are.
+  Future<void> setStencil(StencilStyle? style) => _show(_cutout, style);
+
+  /// Takes the background away or brings it back. Art that filled one sheet
+  /// still does afterwards. Otherwise the printed size stays as it is.
+  Future<void> setCutout(bool on, {void Function(double)? onProgress}) async {
+    final full = _plan != null && count == 1 && fills(0);
+    final before = _cutout;
+    await _show(on, _stencil, onProgress);
+    if (full && _cutout != before) fillStop(0);
+  }
+
+  Future<void> _show(
+    bool cutout,
+    StencilStyle? style, [
+    void Function(double)? onProgress,
+  ]) async {
     final original = _original;
-    if (original == null || style == _stencil) return;
-    if (style != null && !_stencils.containsKey(style)) {
-      final made = await original.toStencil(style);
+    if (original == null || (cutout, style) == (_cutout, _stencil)) return;
+    // Any stencil without the background is made from the cut out picture.
+    for (final step in {(cutout, null), (cutout, style)}) {
+      if (step == (false, null) || _versions.containsKey(step)) continue;
+      final from = cutout ? _versions[(true, null)] ?? original : original;
+      final made = step.$2 == null
+          ? await original.withoutBackground(onProgress ?? (_) {})
+          : await from.toStencil(step.$2!);
       if (original != _original) return made.dispose();
-      _stencils[style] = made;
+      _versions[step] = made;
     }
     final (x, y) = (artDx, artDy);
     final (middleX, middleY) = (_dx == 0, _dy == 0);
     _stencil = style;
+    _cutout = cutout;
     _plan = _newPlan();
     _artW = _plan!.snapW(boxW) / _boxPerW;
     // The picture stays in place, unless its drawing was in the middle.
@@ -294,7 +345,7 @@ class Board extends ChangeNotifier {
   @override
   void dispose() {
     _original?.dispose();
-    for (final s in _stencils.values) {
+    for (final s in _versions.values) {
       s.dispose();
     }
     super.dispose();

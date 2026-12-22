@@ -39,6 +39,7 @@ class HomePageState extends State<HomePage> {
     Sheet(
       paper: PaperSize.byName(_prefs.getString('paper')),
       marginMm: _prefs.getDouble('margin') ?? Sheet.defaultMarginMm,
+      overlapMm: _prefs.getBool('overlap') ?? false ? Sheet.joinOverlapMm : 0,
     ),
   );
   late bool _inches = _prefs.getBool('inches') ?? false;
@@ -146,6 +147,32 @@ class HomePageState extends State<HomePage> {
     );
   });
 
+  Future<void> _setCutout(bool on) => _attempt(() async {
+    const working = 'Removing the background';
+    await _whileBusy(
+      on ? working : 'Back to the original',
+      () => board.setCutout(
+        on,
+        onProgress: (done) {
+          if (!mounted || _busy == null) return;
+          setState(
+            () => _busy = done < 1
+                ? 'First time only: downloading, ${(done * 100).floor()}%'
+                : working,
+          );
+        },
+      ),
+    );
+  });
+
+  void _setOverlaps(bool on) {
+    board.setOverlaps(on);
+    unawaited(_prefs.setBool('overlap', on));
+    if (on && board.count == 1) {
+      _say('The marks appear when the art covers two or more sheets.');
+    }
+  }
+
   void _compare(bool dragging) {
     _compareEnd?.cancel();
     if (dragging) {
@@ -173,7 +200,8 @@ class HomePageState extends State<HomePage> {
     final sharpen = board.canSharpen ? board.sharpen : 0.0;
     final base =
         '${_baseName(art.name)} - ${layout.cols}x${layout.rows} '
-        '${layout.sheet.paper.name}${board.stencil != null ? ' stencil' : ''}'
+        '${layout.sheet.paper.name}${board.cutout ? ' cutout' : ''}'
+        '${board.stencil != null ? ' stencil' : ''}'
         '${sharpen > 0 ? ' sharpened' : ''}';
     var format = ExportFormat.values.firstWhere(
       (f) => f.name == _prefs.getString('format'),
@@ -209,6 +237,8 @@ class HomePageState extends State<HomePage> {
           ),
           artName: _baseName(art.name),
           stencil: board.stencil != null,
+          cutout: board.cutout,
+          overlaps: board.overlaps && layout.count > 1,
           sharpened: sharpen > 0,
           exactPng: keepsPixels(layout),
           format: format,
@@ -375,7 +405,8 @@ class HomePageState extends State<HomePage> {
       title: Text('${board.ppi.round()} pixels per inch'),
       content: const Text(
         'Your art is never compressed, and every original pixel goes to the '
-        'printer as it is unless you turn on Sharpen or Stencil.\n\n'
+        'printer as it is unless you turn on Sharpen, Stencil or '
+        'Remove background.\n\n'
         'Printing bigger spreads those pixels over more paper. From 200 up '
         'looks sharp close by, 100 to 200 is fine for stencils, and below '
         '100 lines start to look soft.\n\n'
@@ -405,8 +436,8 @@ class HomePageState extends State<HomePage> {
             ListenableBuilder(
               listenable: board,
               builder: (context, _) => TweenAnimationBuilder<double>(
-                // Makes room for the choice of styles.
-                tween: Tween(end: board.stencil == null ? 192 : 244),
+                // Makes room for the switches.
+                tween: Tween(end: board.art == null ? 192 : 244),
                 duration: MediaQuery.disableAnimationsOf(context)
                     ? Duration.zero
                     : const Duration(milliseconds: 250),
@@ -428,12 +459,17 @@ class HomePageState extends State<HomePage> {
                       alignment: Alignment.bottomCenter,
                       child: _bottomBar(),
                     ),
-                    if (board.stencil != null)
+                    if (board.art != null)
                       Positioned(
                         left: 12,
                         right: 12,
                         bottom: 184,
-                        child: Center(child: _styles()),
+                        child: Center(
+                          child: FittedBox(
+                            fit: BoxFit.scaleDown,
+                            child: _switches(),
+                          ),
+                        ),
                       ),
                     if (_comparing && board.canSharpen)
                       Positioned(
@@ -572,6 +608,48 @@ class HomePageState extends State<HomePage> {
       ),
     ),
   );
+
+  Widget _switches() => Row(
+    mainAxisSize: MainAxisSize.min,
+    spacing: 8,
+    children: [
+      if (platform.canCutOut)
+        _switch(
+          'Remove background',
+          Icons.content_cut,
+          board.cutout,
+          _setCutout,
+        ),
+      _switch('Matching marks', Icons.join_inner, board.overlaps, _setOverlaps),
+      if (board.stencil != null) _styles(),
+    ],
+  );
+
+  Widget _switch(
+    String label,
+    IconData icon,
+    bool on,
+    ValueChanged<bool> onChanged,
+  ) {
+    final color = on ? Tint.onAccent : Tint.accent;
+    return Semantics(
+      toggled: on,
+      child: TextButton.icon(
+        onPressed: () => onChanged(!on),
+        style: TextButton.styleFrom(
+          backgroundColor: on ? Tint.accent : Tint.panel,
+          foregroundColor: on ? Tint.onAccent : Tint.text,
+          minimumSize: const Size(0, 44),
+          padding: const EdgeInsets.symmetric(horizontal: 14),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(14),
+          ),
+        ),
+        icon: Icon(icon, size: 20, color: color),
+        label: Text(label),
+      ),
+    );
+  }
 
   Widget _styles() => SegmentedButton<StencilStyle>(
     showSelectedIcon: false,

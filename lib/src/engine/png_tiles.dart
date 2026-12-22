@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
+import 'join_marks.dart';
 import 'layout.dart';
 import 'outline.dart';
 import 'pdf_export.dart';
@@ -15,7 +16,7 @@ import 'zlib.dart';
 ///
 /// The images use the artwork's own pixels: the paper is measured in them, and
 /// every cut falls between two of them. So nothing is resized, no pixel is
-/// lost or printed twice, and each file notes how large it is on paper. Only an
+/// lost, or printed twice outside an overlap, and each file notes how large it is on paper. Only an
 /// angle other than a quarter turn makes it redraw the art, see [Turner].
 ///
 /// Give a PNG [source] or [decoded] pixels. [sharpen] works as in [exportPdf].
@@ -165,7 +166,8 @@ class _Cutter {
       _pixel = art.pixelBytes {
     final s = layout.sheet;
     final (boxW, boxH) = layout.boxSize;
-    _margin = (s.marginMm * perMm).round();
+    _margin = (s.edgeMm * perMm).round();
+    _strip = math.min(_margin, (s.overlapMm / 2 * perMm).round());
     // The drawing's own pixels. Only blank paper outside them may be left out.
     final keep = drawingBox(
       layout.outline ?? fullOutline,
@@ -202,6 +204,9 @@ class _Cutter {
   final double perMm;
   final int _pixel;
   late final int _margin;
+
+  /// Pixels of a neighbour's part that a sheet prints as well.
+  late final int _strip;
   late final List<int> _cutsX, _cutsY;
   late final int _artX, _artY;
 
@@ -226,6 +231,12 @@ class _Cutter {
     final out = <Uint8List>[];
     final rows = StreamIterator(art.rows);
     var read = 0;
+    // A row of sheets starts with the last pixels of the one above it, so those
+    // are kept.
+    final kept = List<Uint8List?>.filled(2 * _strip, null);
+    final marks = [
+      for (final mark in placeJoinMarks(layout)) _Stamp(mark, perMm),
+    ];
     final sinceBreak = Stopwatch()..start();
     final cut = math.max(1, (0.3 * perMm).round());
     final dash = math.max(2, (cutDashMm * perMm).round());
@@ -239,32 +250,57 @@ class _Cutter {
               _cutsX[c + 1] - _cutsX[c] + 2 * _margin,
               _pixel,
               _piece(c, r),
+              [
+                for (final stamp in marks)
+                  if (stamp.mark.isOn(c, r))
+                    (
+                      stamp,
+                      _margin + _across(stamp.mark) - _cutsX[c],
+                      _margin + _down(stamp.mark) - _cutsY[r],
+                    ),
+              ],
+              from: _margin - (c > 0 ? _strip : 0),
+              to:
+                  _margin +
+                  _cutsX[c + 1] -
+                  _cutsX[c] +
+                  (c < layout.cols - 1 ? _strip : 0),
             ),
         ];
         for (var y = 0; y < pageH; y++) {
           final row = _cutsY[r] + y - _margin - _artY;
-          final inCell = y >= _margin && y < _margin + cellH;
+          final inCell =
+              y >= _margin - (r > 0 ? _strip : 0) &&
+              y < _margin + cellH + (r < layout.rows - 1 ? _strip : 0);
           final hasArt = inCell && row >= 0 && row < art.height;
           // Rows of blank paper above the first sheet are passed over.
           while (hasArt && read <= row) {
             if (!await rows.moveNext()) throw _incomplete;
+            if (kept.isNotEmpty) {
+              final i = read % kept.length;
+              (kept[i] ??= Uint8List(
+                rows.current.length,
+              )).setAll(0, rows.current);
+            }
             read++;
           }
           for (var c = 0; c < layout.cols; c++) {
             final page = pages[c]..clear();
             if (hasArt) {
-              final from = math.max(_cutsX[c], _artX);
-              final to = math.min(_cutsX[c + 1], _artX + art.width);
+              final offset = _cutsX[c] - _margin;
+              final from = math.max(page.from + offset, _artX);
+              final to = math.min(page.to + offset, _artX + art.width);
               if (from < to) {
                 page.copy(
-                  rows.current,
+                  row == read - 1 ? rows.current : kept[row % kept.length]!,
                   from - _artX,
-                  _margin + from - _cutsX[c],
+                  from - offset,
                   to - from,
                 );
               }
             }
             page.addCutLines(y, cut, dash);
+            if (inCell) page.addMarks(y, art.depth == 16);
             await page.write();
           }
           // Lets a browser draw its progress ring now and then.
@@ -299,13 +335,22 @@ class _Cutter {
     return out;
   }
 
+  /// Where the middle of a mark is. On the join itself it is exactly there.
+  int _across(JoinMark m) =>
+      m.upright ? _cutsX[m.col + 1] : (m.x * perMm).round();
+  int _down(JoinMark m) =>
+      m.upright ? (m.y * perMm).round() : _cutsY[m.row + 1];
+
   /// The piece to cut out of a page, in its pixels.
   ({int left, int top, int right, int bottom})? _piece(int col, int row) {
     final p = layout.cutPiece(col, row);
     if (p == null) return null;
     final s = layout.sheet;
     int place(double mm, double cell, int pixels) =>
-        _margin + (mm == cell ? pixels : (mm * perMm).round());
+        _margin +
+        (mm >= cell
+            ? pixels + ((mm - cell) * perMm).round()
+            : (mm * perMm).round());
     final w = _cutsX[col + 1] - _cutsX[col], h = _cutsY[row + 1] - _cutsY[row];
     return (
       left: place(p.left, s.cellW, w),
@@ -318,13 +363,25 @@ class _Cutter {
 
 /// One PNG that is being written.
 class _Page {
-  _Page(this.width, this._pixel, this._piece)
-    : _row = Uint8List(width * _pixel),
-      _line = Uint8List(width * _pixel + 1);
+  _Page(
+    this.width,
+    this._pixel,
+    this._piece,
+    this._stamps, {
+    required this.from,
+    required this.to,
+  }) : _row = Uint8List(width * _pixel),
+       _line = Uint8List(width * _pixel + 1);
 
   final int width;
   final int _pixel;
   final ({int left, int top, int right, int bottom})? _piece;
+
+  /// Marks with the place of their middle on this page.
+  final List<(_Stamp, int, int)> _stamps;
+
+  /// The columns that show art.
+  final int from, to;
   final Uint8List _row, _line;
   final _packer = RowPacker();
 
@@ -350,6 +407,27 @@ class _Page {
     }
   }
 
+  /// Adds row [y] of the marks. They only ever darken the art, or on dark art
+  /// lighten it, so lines below them stay visible.
+  void addMarks(int y, bool wide) {
+    for (final (stamp, x, middle) in _stamps) {
+      final line = y - middle + stamp.reach;
+      if (line < 0 || line >= stamp.side) continue;
+      for (var i = 0; i < stamp.side; i++) {
+        final at = x - stamp.reach + i;
+        final cover = stamp.cover[line * stamp.side + i];
+        if (cover == 0 || at < from || at >= to) continue;
+        final dark = stamp.mark.tone == 1;
+        final v = dark ? cover : 255 - (cover * (1 - stamp.mark.tone)).round();
+        for (var b = at * _pixel; b < (at + 1) * _pixel; b += wide ? 2 : 1) {
+          if (dark ? v <= _row[b] : v >= _row[b]) continue;
+          _row[b] = v;
+          if (wide) _row[b + 1] = v;
+        }
+      }
+    }
+  }
+
   void _dash(int from, int to) {
     from = math.max(0, from);
     to = math.min(to, width);
@@ -369,6 +447,41 @@ class _Page {
   }
 
   Future<Uint8List> close() => _packer.close();
+}
+
+/// A mark drawn in pixels: how much of each one its lines cover, up to 255.
+class _Stamp {
+  _Stamp(this.mark, double perMm)
+    : reach = (JoinMark.reachMm * perMm).ceil() + 1 {
+    cover = Uint8List(side * side);
+    final half = math.max(1.0, JoinMark.lineMm * perMm) / 2;
+    for (final (x1, y1, x2, y2) in mark.lines) {
+      final ax = x1 * perMm + reach, ay = y1 * perMm + reach;
+      final dx = (x2 - x1) * perMm, dy = (y2 - y1) * perMm;
+      final length = dx * dx + dy * dy;
+      int low(double a, double d) =>
+          (math.min(a, a + d) - half - 1).floor().clamp(0, side - 1);
+      int high(double a, double d) =>
+          (math.max(a, a + d) + half + 1).ceil().clamp(0, side - 1);
+      for (var y = low(ay, dy); y <= high(ay, dy); y++) {
+        for (var x = low(ax, dx); x <= high(ax, dx); x++) {
+          final t = ((x + 0.5 - ax) * dx + (y + 0.5 - ay) * dy) / length;
+          final along = t.clamp(0.0, 1.0);
+          final ex = x + 0.5 - ax - along * dx, ey = y + 0.5 - ay - along * dy;
+          final v = (half + 0.5 - math.sqrt(ex * ex + ey * ey)).clamp(0.0, 1.0);
+          final i = y * side + x;
+          cover[i] = math.max(cover[i], (v * 255).round());
+        }
+      }
+    }
+  }
+
+  final JoinMark mark;
+
+  /// From its middle to its edge.
+  final int reach;
+  int get side => 2 * reach + 1;
+  late final Uint8List cover;
 }
 
 const _incomplete = ImageProblem('This PNG is incomplete. Export it again.');
