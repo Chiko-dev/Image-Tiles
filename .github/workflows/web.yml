@@ -12,12 +12,14 @@ permissions:
   id-token: write
 
 concurrency:
-  group: website
+  group: pages
+  cancel-in-progress: true
 
 jobs:
   # Playwright's WebKit is the engine inside Safari, which every iPad browser uses.
+  # Linux machines start at once; the Mac ones can queue for a quarter of an hour.
   test:
-    runs-on: macos-26
+    runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
@@ -26,7 +28,7 @@ jobs:
       - uses: actions/setup-node@v7
         with: { node-version: 24 }
       - run: flutter build web --release --no-web-resources-cdn --base-href /Image-Tiles/
-      - run: npm install --no-save playwright@1.63.0 && npx playwright install webkit
+      - run: npm install --no-save playwright@1.63.0 && npx playwright install --with-deps webkit
       - run: node e2e/web_test.mjs webkit shots
       - if: always()
         uses: actions/upload-artifact@v7
