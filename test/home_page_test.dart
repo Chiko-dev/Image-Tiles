@@ -350,4 +350,66 @@ void main() {
     expect(w, lessThanOrEqualTo(board.cols * board.sheet.cellW + 1e-6));
     expect(h, lessThanOrEqualTo(board.rows * board.sheet.cellH + 1e-6));
   });
+
+  testWidgets('a mouse resizes the art by its sides, a finger moves it', (
+    t,
+  ) async {
+    final home = await start(t);
+    final board = home.board;
+    board.resize(board.artW * 0.6);
+    await t.pumpAndSettle();
+    final view = t.state<BoardViewState>(find.byType(BoardView));
+    final origin = t.getTopLeft(find.byType(BoardView));
+
+    Future<void> drag(
+      Offset from,
+      Offset by, [
+      PointerDeviceKind kind = PointerDeviceKind.mouse,
+    ]) async {
+      final hand = await t.startGesture(from, kind: kind);
+      for (var i = 0; i < 20; i++) {
+        await hand.moveBy(by / 20);
+        await t.pump(const Duration(milliseconds: 16));
+      }
+      await hand.up();
+      await t.pumpAndSettle();
+    }
+
+    for (final angle in [0.0, 30.0]) {
+      board
+        ..startTurn()
+        ..turnBy(angle);
+      await t.pumpAndSettle();
+      for (var i = 0; i < 4; i++) {
+        final side = view.sides[i];
+        // The side ends up where the mouse left it.
+        await drag(origin + side.grip, side.facing * 12);
+        final now = view.sides[i];
+        final off = now.grip - side.grip - side.facing * 12;
+        expect(off.distance, lessThan(1), reason: 'side $i at $angle°');
+        await drag(origin + now.grip, side.facing * -12);
+        expect((view.sides[i].grip - side.grip).distance, lessThan(1));
+        // Anywhere along the line works too.
+        final width = board.artW;
+        final spot = side.line[side.line.length ~/ 4];
+        await drag(origin + spot, side.facing * -10);
+        expect(board.artW, lessThan(width * 0.97));
+        board.resize(width);
+        await t.pumpAndSettle();
+      }
+    }
+
+    // Sides that hang off the sheets keep a grip on them.
+    board.fillStop(1);
+    await t.pumpAndSettle();
+    final sheets = view.frame.board(view.area).inflate(0.01);
+    for (final side in view.sides) {
+      expect(sheets.contains(side.grip), isTrue);
+    }
+
+    final width = board.artW;
+    final side = view.sides[1];
+    await drag(origin + side.grip, side.facing * -30, PointerDeviceKind.touch);
+    expect(board.artW, width);
+  });
 }

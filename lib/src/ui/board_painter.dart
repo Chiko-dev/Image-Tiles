@@ -28,6 +28,7 @@ class BoardFrame {
     this.dx = 0,
     this.dy = 0,
     this.angle = 0,
+    this.outline,
   });
 
   final Sheet sheet;
@@ -40,6 +41,9 @@ class BoardFrame {
 
   /// Clockwise degrees.
   final double angle;
+
+  /// Where the drawing is, to show the cut lines around it.
+  final Outline? outline;
 
   static const gap = 6.0;
 
@@ -89,6 +93,59 @@ class BoardFrame {
     ];
   }
 
+  /// The four sides, clockwise from the top one: the way each one faces, where
+  /// to grab it, and points along the part of it that is on the sheets.
+  ///
+  /// The place to grab is level with the middle of the drawing. It waits at the
+  /// edge of the sheets when the side hangs off them.
+  List<({Offset facing, Offset grip, List<Offset> line})> sides(Rect area) {
+    final (c, s) = turn(angle);
+    final b = drawingBox(outline ?? fullOutline, artW, artH, angle);
+    final middle = Offset(
+      dx + (b.left + b.right) / 2,
+      dy + (b.top + b.bottom) / 2,
+    );
+    final halfW = cols * sheet.cellW / 2 + sheet.marginMm;
+    final halfH = rows * sheet.cellH / 2 + sheet.marginMm;
+    double room(double at, double way, double half) => way.abs() < 1e-9
+        ? double.infinity
+        : math.max(0, (half - at * way.sign) / way.abs());
+
+    final sheets = board(area).inflate(1);
+    final step = 4 / scaleIn(area.size);
+    return [
+      for (final (x, y, reach, length) in [
+        (0, -1, artH / 2, artW),
+        (1, 0, artW / 2, artH),
+        (0, 1, artH / 2, artW),
+        (-1, 0, artW / 2, artH),
+      ])
+        () {
+          final facing = Offset(x * c - y * s, x * s + y * c);
+          final along = Offset(-facing.dy, facing.dx);
+          final center = Offset(dx, dy) + facing * reach;
+          final away =
+              (center - middle).dx * facing.dx +
+              (center - middle).dy * facing.dy;
+          final grip = math.min(
+            away,
+            math.min(
+              room(middle.dx, facing.dx, halfW),
+              room(middle.dy, facing.dy, halfH),
+            ),
+          );
+          return (
+            facing: facing,
+            grip: onScreen(middle + facing * grip, area),
+            line: [
+              for (var at = -length / 2; at <= length / 2; at += step)
+                onScreen(center + along * at, area),
+            ].where(sheets.contains).toList(),
+          );
+        }(),
+    ];
+  }
+
   /// Turns millimetres from the middle of the poster into a place on screen.
   /// Sheets are drawn apart, so this depends on the sheet it falls on.
   Offset onScreen(Offset mm, Rect area) {
@@ -112,9 +169,9 @@ class BoardPainter extends CustomPainter {
     required this.frame,
     required this.area,
     this.image,
-    this.outline,
     this.guides,
     this.turning,
+    this.grips,
     this.showOutline = true,
     super.repaint,
   });
@@ -124,9 +181,6 @@ class BoardPainter extends CustomPainter {
   /// Where the sheets may go, in the canvas's own coordinates.
   final Rect area;
   final ui.Image? image;
-
-  /// Where the drawing is, to show the cut lines around it.
-  final Outline? outline;
   final bool showOutline;
 
   /// Whether to mark the middle from top to bottom, and from side to side.
@@ -135,15 +189,18 @@ class BoardPainter extends CustomPainter {
   /// Whether to show the angle.
   final ValueGetter<bool>? turning;
 
+  /// Whether to mark where the sides can be dragged.
+  final ValueGetter<bool>? grips;
+
   CutBox? _cut;
 
   @override
   void paint(Canvas canvas, Size size) {
     final f = frame();
-    _cut = outline == null || f.artW == 0
+    _cut = f.outline == null || f.artW == 0
         ? null
         : CutBox.around(
-            outline: outline!,
+            outline: f.outline!,
             sheet: f.sheet,
             cols: f.cols,
             rows: f.rows,
@@ -177,6 +234,11 @@ class BoardPainter extends CustomPainter {
       }
     }
     if (showOutline && image != null && f.artW > 0) {
+      if (grips?.call() ?? false) {
+        for (final side in f.sides(area)) {
+          _paintGrip(canvas, side.grip, side.facing);
+        }
+      }
       for (final handle in f.handles(area)) {
         _paintHandle(canvas, handle);
       }
@@ -318,6 +380,27 @@ class BoardPainter extends CustomPainter {
         ..strokeWidth = 1
         ..color = const Color(0xFF6E6E76).withValues(alpha: presence),
     );
+  }
+
+  /// A bar along a side, to drag it by.
+  void _paintGrip(Canvas canvas, Offset at, Offset facing) {
+    final bar = RRect.fromRectAndRadius(
+      Rect.fromCenter(center: Offset.zero, width: 8, height: 34),
+      const Radius.circular(4),
+    );
+    canvas
+      ..save()
+      ..translate(at.dx, at.dy)
+      ..rotate(facing.direction)
+      ..drawRRect(bar, Paint()..color = Colors.white)
+      ..drawRRect(
+        bar,
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.5
+          ..color = Tint.accent,
+      )
+      ..restore();
   }
 
   /// A corner to turn the art by.

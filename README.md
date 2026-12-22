@@ -12,8 +12,8 @@ stays on your device; the page never uploads it.
 1. Open an image from Photos or Files. The installed apps also accept images
    shared from other apps.
 2. Stretch it with two fingers. New sheets appear by themselves and the view
-   zooms out to show them all. The slider does the same, and so does the mouse
-   wheel on a computer.
+   zooms out to show them all. The slider does the same. On a computer, use the
+   mouse wheel, or drag an orange side of the art for a precise size.
 3. Press Export, enter the client's name and the tattoo date, then save, print or
    share. You get one PDF with one page per sheet.
 

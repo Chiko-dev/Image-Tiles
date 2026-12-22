@@ -14,7 +14,8 @@ import 'glide.dart';
 /// Shows the sheets and handles touch.
 ///
 /// Two fingers or a mouse wheel change the printed size, one finger or a mouse
-/// drag slides the art, which snaps to the middle. Only its corners turn it:
+/// drag slides the art, which snaps to the middle. A mouse can also drag its
+/// sides to change the size. Only its corners turn it:
 /// twisting two fingers is ignored, so a pinch never tilts the art.
 class BoardView extends StatefulWidget {
   const BoardView({super.key, required this.board, required this.padding});
@@ -59,6 +60,7 @@ class BoardViewState extends State<BoardView>
     dx: _dx.value,
     dy: _dy.value,
     angle: _angle.value,
+    outline: _board.art?.outline,
   );
 
   @override
@@ -146,11 +148,64 @@ class BoardViewState extends State<BoardView>
   List<Offset> get handles => frame.handles(_area);
   @visibleForTesting
   Offset get pivot => _pivot(_area);
+  @visibleForTesting
+  List<({Offset facing, Offset grip, List<Offset> line})> get sides =>
+      frame.sides(_area);
+  @visibleForTesting
+  Rect get area => _area;
   Rect _area = Rect.zero;
 
   /// The drawing turns around its own middle.
   Offset _pivot(Rect area) =>
       frame.onScreen(Offset(_board.dx, _board.dy), area);
+
+  // Dragging a side ---------------------------------------------------------
+
+  /// Whether a mouse is in use. Fingers have the pinch, and would grab a side
+  /// by accident when they mean to move the art.
+  late bool _mouse = switch (defaultTargetPlatform) {
+    TargetPlatform.windows ||
+    TargetPlatform.macOS ||
+    TargetPlatform.linux => true,
+    _ => false,
+  };
+
+  /// Where a side was pressed, which way it faces, and how far it is from the
+  /// middle of the drawing.
+  ({Offset at, Offset facing, double reach})? _side;
+  Offset? _overSide;
+
+  /// The way the side under the mouse faces, or null.
+  Offset? _sideAt(Offset at, Rect area) {
+    if (_board.art == null || _isCorner(at, area)) return null;
+    final sides = frame.sides(area);
+    for (final s in sides) {
+      if ((s.grip - at).distance < 18) return s.facing;
+    }
+    for (final s in sides) {
+      if (s.line.any((p) => (p - at).distance < 7)) return s.facing;
+    }
+    return null;
+  }
+
+  void _dragSide(Offset to) {
+    final side = _side!;
+    final moved = to - side.at;
+    final out = moved.dx * side.facing.dx + moved.dy * side.facing.dy;
+    _board.resize(_startW * math.max(0.05, 1 + out / side.reach));
+  }
+
+  MouseCursor get _cursor {
+    if (_overCorner) return SystemMouseCursors.click;
+    final facing = _side?.facing ?? _overSide;
+    if (facing == null) return MouseCursor.defer;
+    return switch ((facing.direction / (math.pi / 4)).round() % 4) {
+      0 => SystemMouseCursors.resizeLeftRight,
+      1 => SystemMouseCursors.resizeUpLeftDownRight,
+      2 => SystemMouseCursors.resizeUpDown,
+      _ => SystemMouseCursors.resizeUpRightDownLeft,
+    };
+  }
 
   bool _isCorner(Offset at, Rect area) =>
       _board.art != null &&
@@ -166,6 +221,19 @@ class BoardViewState extends State<BoardView>
     _corner = _fingers == 1 && _isCorner(e.localPosition, area)
         ? e.localPosition
         : null;
+    _side = null;
+    if (_mouse != (e.kind == PointerDeviceKind.mouse)) {
+      setState(() => _mouse = !_mouse);
+    }
+    if (_fingers != 1 || !_mouse) return;
+    final facing = _sideAt(e.localPosition, area);
+    if (facing == null) return;
+    final from = e.localPosition - _pivot(area);
+    _side = (
+      at: e.localPosition,
+      facing: facing,
+      reach: math.max(30, from.dx * facing.dx + from.dy * facing.dy),
+    );
   }
 
   void _up(PointerUpEvent e) {
@@ -186,6 +254,7 @@ class BoardViewState extends State<BoardView>
     if (_fingers == 0) {
       _pinched = false;
       _moving = false;
+      if (_side != null) setState(() => _side = null);
       _endTurn();
       _repaint.ping();
     }
@@ -251,6 +320,8 @@ class BoardViewState extends State<BoardView>
       );
       final now = _board.angle;
       if (now != was && now % 45 == 0) HapticFeedback.selectionClick();
+    } else if (_side != null) {
+      _dragSide(d.localFocalPoint);
     } else if (d.pointerCount >= 2) {
       _board.resize(_startW * d.scale);
     } else if (!_pinched) {
@@ -284,10 +355,18 @@ class BoardViewState extends State<BoardView>
         },
         onPointerHover: (e) {
           final over = _isCorner(e.localPosition, area);
-          if (over != _overCorner) setState(() => _overCorner = over);
+          final side = _sideAt(e.localPosition, area);
+          final mouse = e.kind == PointerDeviceKind.mouse;
+          if (over != _overCorner || side != _overSide || mouse != _mouse) {
+            setState(() {
+              _overCorner = over;
+              _overSide = side;
+              _mouse = mouse;
+            });
+          }
         },
         child: MouseRegion(
-          cursor: _overCorner ? SystemMouseCursors.click : MouseCursor.defer,
+          cursor: _cursor,
           child: GestureDetector(
             behavior: HitTestBehavior.opaque,
             onScaleStart: _onScaleStart,
@@ -319,8 +398,8 @@ class BoardViewState extends State<BoardView>
                     ),
                     area: area,
                     image: _board.art?.preview,
-                    outline: _board.art?.outline,
                     turning: () => _turning,
+                    grips: () => _mouse,
                     repaint: _repaint,
                   ),
                 ),
