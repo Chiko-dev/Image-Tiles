@@ -1,9 +1,16 @@
 # Image Tiles
 
-Splits one piece of art across up to 24 printable sheets, for Android phones and
-tablets, iPhone and iPad.
+Splits one piece of art across up to 24 printable sheets.
 
-1. Open an image from Photos or Files, or share it from another app.
+**iPad, iPhone or any computer:** open <https://chiko-dev.github.io/Image-Tiles/>.
+In Safari, use Share, then Add to Home Screen, to keep it like an app. Your art
+stays on your device; the page never uploads it.
+
+**Android:** install `Image-Tiles.apk` from
+[Releases](https://github.com/Chiko-dev/Image-Tiles/releases).
+
+1. Open an image from Photos or Files. The installed apps also accept images
+   shared from other apps.
 2. Stretch it with two fingers. New sheets appear by themselves and the view
    zooms out to show them all. The slider does the same.
 3. Print, share or save. You get one PDF with one page per sheet.
@@ -32,18 +39,12 @@ border because most printers cannot print to the edge. Trim along the corner
 marks and tape the sheets together. The labels read A1, A2, ... left to right
 and A, B, ... top to bottom.
 
-## Test builds
+## Builds
 
-Every push to `main` builds both apps under
-[Releases](https://github.com/Chiko-dev/Image-Tiles/releases).
-
-**Android:** open `Image-Tiles.apk` on the phone and allow the install.
-
-**iPad:** `Image-Tiles-unsigned.ipa` has no Apple signature, so it cannot be
-opened directly. Either install it from a computer with
-[Sideloadly](https://sideloadly.io) and a free Apple ID (it stops opening after 7
-days and must be installed again), or join the Apple Developer Program and send
-it through TestFlight.
+Every push to `main` tests and publishes the website, and builds the Android and
+iOS apps under [Releases](https://github.com/Chiko-dev/Image-Tiles/releases).
+`Image-Tiles-unsigned.ipa` has no Apple signature, so it only installs through a
+sideloading tool. A signed app needs the Apple Developer Program.
 
 ## Development
 
@@ -51,8 +52,10 @@ Needs Flutter 3.50.4.
 
     flutter test
     flutter run
+    flutter run -d chrome
     dart run tool/tile.dart art.png sheets.pdf 9   # same engine, no app
 
 `lib/src/engine` has the layout maths and PDF writer and does not depend on the
-interface in `lib/src/ui`. `android/app/sideload.keystore` only signs test builds;
+interface in `lib/src/ui`. `lib/src/platform` holds what differs between the apps
+and the website. `e2e/web_test.mjs` tests the website in a real browser. `android/app/sideload.keystore` only signs test builds;
 create a private key before publishing to Google Play.

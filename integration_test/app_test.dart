@@ -1,5 +1,4 @@
 import 'dart:convert';
-import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:flutter_test/flutter_test.dart';
@@ -9,7 +8,6 @@ import 'package:image_tiles/src/ui/board_view.dart';
 import 'package:image_tiles/src/ui/home_page.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 /// Runs on a real device or emulator: open, stretch to several sheets, export.
@@ -40,12 +38,8 @@ void main() {
     }
     final image = await recorder.endRecording().toImage(w, h);
     final png = (await image.toByteData(format: ui.ImageByteFormat.png))!;
-    final temp = await getTemporaryDirectory();
-    final file = File('${temp.path}/drawing.png')
-      ..writeAsBytesSync(png.buffer.asUint8List());
-
     final home = t.state<HomePageState>(find.byType(HomePage));
-    await home.open(file.path, 'drawing.png');
+    await home.open(png.buffer.asUint8List(), 'drawing.png');
     await t.pump(const Duration(seconds: 1));
     await t.tap(find.text('Got it'));
     await t.pumpAndSettle();
@@ -66,9 +60,7 @@ void main() {
     final TileLayout layout = home.board.layout;
     expect(layout.count, greaterThanOrEqualTo(9));
 
-    final pdf = File('${temp.path}/sheets.pdf');
-    await home.board.art!.export(layout, pdf.path);
-    final text = latin1.decode(pdf.readAsBytesSync());
+    final text = latin1.decode(await home.board.art!.export(layout));
     expect('/Type /Page '.allMatches(text).length, layout.count);
     expect(text, contains('/Width $w /Height $h /ColorSpace'));
     // Leave the result on screen for the screenshot taken by CI.

@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image_tiles/main.dart';
@@ -9,12 +10,7 @@ import 'package:image_tiles/src/ui/tutorial.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-/// The app owns, and later deletes, whatever it opens.
-String borrow(String fixture) {
-  final dir = Directory.systemTemp.createTempSync('image_tiles_test');
-  addTearDown(() => dir.deleteSync(recursive: true));
-  return File('test/fixtures/$fixture').copySync('${dir.path}/$fixture').path;
-}
+Uint8List fixture(String name) => File('test/fixtures/$name').readAsBytesSync();
 
 Future<HomePageState> start(WidgetTester t, {bool taught = true}) async {
   t.view.physicalSize = const Size(1080, 2340);
@@ -24,7 +20,7 @@ Future<HomePageState> start(WidgetTester t, {bool taught = true}) async {
   final prefs = (await t.runAsync(SharedPreferences.getInstance))!;
   await t.pumpWidget(ImageTilesApp(prefs: prefs));
   final home = t.state<HomePageState>(find.byType(HomePage));
-  await t.runAsync(() => home.open(borrow('noise_rgba.png'), 'art.png'));
+  await t.runAsync(() => home.open(fixture('noise_rgba.png'), 'art.png'));
   await t.pump();
   return home;
 }
@@ -140,7 +136,7 @@ void main() {
     await t.tap(find.text('Got it'));
     await t.pumpAndSettle();
     expect(find.byType(Tutorial), findsNothing);
-    await t.runAsync(() => home.open(borrow('art.webp'), 'b.webp'));
+    await t.runAsync(() => home.open(fixture('art.webp'), 'b.webp'));
     await t.pumpAndSettle();
     expect(find.byType(Tutorial), findsNothing);
     final prefs = await SharedPreferences.getInstance();

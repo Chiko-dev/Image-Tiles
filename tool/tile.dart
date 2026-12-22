@@ -8,8 +8,8 @@ import 'package:image_tiles/src/engine/paper.dart';
 import 'package:image_tiles/src/engine/pdf_export.dart';
 import 'package:image_tiles/src/engine/source_image.dart';
 
-void main(List<String> args) {
-  final source = SourceImage.probe(args[0]);
+Future<void> main(List<String> args) async {
+  final source = SourceImage.probe(File(args[0]).readAsBytesSync());
   if (source == null) {
     stderr.writeln('Only non-interlaced PNG and 8-bit JPEG work here.');
     exit(2);
@@ -23,7 +23,7 @@ void main(List<String> args) {
   final plan = GridPlan(sheet, aspect);
   final stop = plan.stops[plan.stopIndexForCount(int.parse(args[2]))];
   final artH = stop.artW / aspect;
-  exportPdf(
+  final pdf = await exportPdf(
     layout: TileLayout(
       sheet: sheet,
       cols: stop.cols,
@@ -34,7 +34,7 @@ void main(List<String> args) {
       artTop: (stop.rows * sheet.cellH - artH) / 2,
     ),
     source: source,
-    outPath: args[1],
   );
+  File(args[1]).writeAsBytesSync(pdf);
   stdout.writeln('${stop.cols} ${stop.rows} ${stop.artW} $artH');
 }

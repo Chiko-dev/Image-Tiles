@@ -1,10 +1,10 @@
 import 'dart:convert';
-import 'dart:io';
 import 'dart:typed_data';
 
 import 'layout.dart';
 import 'png_split.dart';
 import 'source_image.dart';
+import 'zlib.dart';
 
 /// Pixels from the platform decoder, for formats PDF cannot hold directly.
 class DecodedPixels {
@@ -23,50 +23,40 @@ class DecodedPixels {
 /// sheets cannot differ from the original or from each other.
 ///
 /// Give either a [source] or, for other formats, [decoded] pixels.
-void exportPdf({
+Future<Uint8List> exportPdf({
   required TileLayout layout,
-  required String outPath,
   SourceImage? source,
   DecodedPixels? decoded,
-}) {
-  final scratch = Directory(File(outPath).parent.path)
-      .createTempSync('image_tiles_export');
-  final pdf = _PdfFile(File(outPath));
-  try {
-    final image = switch (source) {
-      JpegSource s => _addJpeg(pdf, s),
-      PngSource s => _addPng(pdf, s, scratch),
-      null => _addPixels(pdf, decoded!),
-    };
-    _addPages(pdf, layout, image, source?.orientation ?? 1);
-    pdf.finish();
-  } on Object {
-    pdf.abort();
-    rethrow;
-  } finally {
-    scratch.deleteSync(recursive: true);
-  }
+}) async {
+  final pdf = _PdfFile();
+  final image = switch (source) {
+    JpegSource s => await _addJpeg(pdf, s),
+    PngSource s => await _addPng(pdf, s),
+    null => await _addPixels(pdf, decoded!),
+  };
+  _addPages(pdf, layout, image, source?.orientation ?? 1);
+  return pdf.finish();
 }
 
-int _addJpeg(_PdfFile pdf, JpegSource s) {
+Future<int> _addJpeg(_PdfFile pdf, JpegSource s) async {
   final fallback = switch (s.components) {
     1 => '/DeviceGray',
     3 => '/DeviceRGB',
     _ => '/DeviceCMYK',
   };
-  final space = _colorSpace(pdf, s.icc, s.components, fallback);
+  final space = await _colorSpace(pdf, s.icc, s.components, fallback);
   final decode = s.inverted ? '/Decode [1 0 1 0 1 0 1 0] ' : '';
   return pdf.addStream(
     _imageDict(s.pixelW, s.pixelH, space, 8, '$decode/Filter /DCTDecode'),
-    (out) => out.copyRange(File(s.path), 0, File(s.path).lengthSync()),
+    [s.bytes],
   );
 }
 
-int _addPng(_PdfFile pdf, PngSource s, Directory scratch) {
+Future<int> _addPng(_PdfFile pdf, PngSource s) async {
   final fallback = s.colorChannels == 1 ? '/DeviceGray' : '/DeviceRGB';
-  var space = _colorSpace(
+  var space = await _colorSpace(
     pdf,
-    s.icc,
+    await s.readIcc(),
     s.colorType == 3 ? 3 : s.colorChannels,
     s.colorType == 3 ? '/DeviceRGB' : fallback,
   );
@@ -80,13 +70,12 @@ int _addPng(_PdfFile pdf, PngSource s, Directory scratch) {
       '/Columns ${s.pixelW}>>';
 
   if (s.hasAlphaChannel) {
-    final color = File('${scratch.path}/color');
-    final alpha = File('${scratch.path}/alpha');
+    final (color, alpha) = await PngAlphaSplitter(s).run();
     var mask = '';
-    if (PngAlphaSplitter(s).run(color, alpha)) {
+    if (alpha != null) {
       final id = pdf.addStream(
         _imageDict(s.pixelW, s.pixelH, '/DeviceGray', s.bitDepth, filter(1)),
-        (out) => out.copyRange(alpha, 0, alpha.lengthSync()),
+        [alpha],
       );
       mask = '/SMask $id 0 R ';
     }
@@ -98,28 +87,25 @@ int _addPng(_PdfFile pdf, PngSource s, Directory scratch) {
         s.bitDepth,
         '$mask${filter(s.colorChannels)}',
       ),
-      (out) => out.copyRange(color, 0, color.lengthSync()),
+      [color],
     );
   }
 
+  final keyed = await _keyedTransparency(pdf, s);
   return pdf.addStream(
     _imageDict(
       s.pixelW,
       s.pixelH,
       space,
       s.bitDepth,
-      '${_keyedTransparency(pdf, s)}${filter(s.colorChannels)}',
+      '$keyed${filter(s.colorChannels)}',
     ),
-    (out) {
-      for (final (offset, length) in s.dataChunks) {
-        out.copyRange(File(s.path), offset, length);
-      }
-    },
+    s.dataChunks,
   );
 }
 
 /// Transparency for PNGs without an alpha channel (the tRNS chunk).
-String _keyedTransparency(_PdfFile pdf, PngSource s) {
+Future<String> _keyedTransparency(_PdfFile pdf, PngSource s) async {
   final t = s.transparency;
   if (t == null) return '';
   if (s.colorType != 3) {
@@ -131,7 +117,7 @@ String _keyedTransparency(_PdfFile pdf, PngSource s) {
   // Each palette entry has its own opacity: the same pixel data read through
   // an opacity table instead of a colour table. A soft mask must be plain
   // gray, so the table is applied here.
-  final rows = _unfilterIndexed(s);
+  final rows = await _unfilterIndexed(s);
   final alpha = Uint8List(s.pixelW * s.pixelH);
   final perByte = 8 ~/ s.bitDepth;
   final stride = (s.pixelW * s.bitDepth + 7) ~/ 8;
@@ -144,23 +130,18 @@ String _keyedTransparency(_PdfFile pdf, PngSource s) {
       alpha[y * s.pixelW + x] = index < t.length ? t[index] : 255;
     }
   }
-  final packed = zlib.encode(alpha);
+  final packed = await deflate(alpha);
   final id = pdf.addStream(
     _imageDict(s.pixelW, s.pixelH, '/DeviceGray', 8, '/Filter /FlateDecode'),
-    (out) => out.write(packed),
+    [packed],
   );
   return '/SMask $id 0 R ';
 }
 
-Uint8List _unfilterIndexed(PngSource s) {
-  final f = File(s.path).openSync();
-  final packed = BytesBuilder(copy: false);
-  for (final (offset, length) in s.dataChunks) {
-    f.setPositionSync(offset);
-    packed.add(f.readSync(length));
-  }
-  f.closeSync();
-  final data = zlib.decode(packed.takeBytes());
+Future<Uint8List> _unfilterIndexed(PngSource s) async {
+  final all = BytesBuilder(copy: false);
+  await inflateParts(s.dataChunks).forEach(all.add);
+  final data = all.takeBytes();
   final stride = (s.pixelW * s.bitDepth + 7) ~/ 8;
   if (data.length < (stride + 1) * s.pixelH) {
     throw const ImageProblem('This PNG is incomplete. Export it again.');
@@ -187,7 +168,7 @@ Uint8List _unfilterIndexed(PngSource s) {
   return out;
 }
 
-int _addPixels(_PdfFile pdf, DecodedPixels px) {
+Future<int> _addPixels(_PdfFile pdf, DecodedPixels px) async {
   final n = px.width * px.height;
   final rgb = Uint8List(n * 3);
   final alpha = Uint8List(n);
@@ -202,14 +183,14 @@ int _addPixels(_PdfFile pdf, DecodedPixels px) {
   }
   var mask = '';
   if (!opaque) {
-    final packed = zlib.encode(alpha);
+    final packed = await deflate(alpha);
     final id = pdf.addStream(
       _imageDict(px.width, px.height, '/DeviceGray', 8, '/Filter /FlateDecode'),
-      (out) => out.write(packed),
+      [packed],
     );
     mask = '/SMask $id 0 R ';
   }
-  final packed = zlib.encode(rgb);
+  final packed = await deflate(rgb);
   return pdf.addStream(
     _imageDict(
       px.width,
@@ -218,7 +199,7 @@ int _addPixels(_PdfFile pdf, DecodedPixels px) {
       8,
       '$mask/Filter /FlateDecode',
     ),
-    (out) => out.write(packed),
+    [packed],
   );
 }
 
@@ -227,17 +208,17 @@ String _imageDict(int w, int h, String space, int bits, String rest) =>
     '/BitsPerComponent $bits /Interpolate true $rest';
 
 /// Keeps the artwork's own colour profile (Display P3 on an iPad, for example).
-String _colorSpace(
+Future<String> _colorSpace(
   _PdfFile pdf,
   Uint8List? icc,
   int channels,
   String fallback,
-) {
+) async {
   if (icc == null) return fallback;
-  final packed = zlib.encode(icc);
+  final packed = await deflate(icc);
   final id = pdf.addStream(
     '/N $channels /Alternate $fallback /Filter /FlateDecode',
-    (out) => out.write(packed),
+    [packed],
   );
   return '[/ICCBased $id 0 R]';
 }
@@ -273,7 +254,7 @@ void _addPages(_PdfFile pdf, TileLayout l, int image, int orientation) {
         ..writeln('Q');
       if (l.count > 1 && s.marginMm >= 4) _addMarks(content, l, col, row);
       final bytes = ascii.encode(content.toString());
-      final stream = pdf.addStream('', (out) => out.write(bytes));
+      final stream = pdf.addStream('', [bytes]);
       pages.add(
         pdf.addObject(
           '<</Type /Page /Parent $parent 0 R '
@@ -335,45 +316,21 @@ void _addMarks(StringBuffer out, TileLayout l, int col, int row) {
     ..writeln('Q');
 }
 
-/// The small part of the PDF format this app needs, streamed to disk.
+/// The small part of the PDF format this app needs.
 class _PdfFile {
-  _PdfFile(this._file) : _out = _file.openSync(mode: FileMode.write) {
+  _PdfFile() {
     _text('%PDF-1.7\n');
-    write(const [0x25, 0xE2, 0xE3, 0xCF, 0xD3, 0x0A]);
+    _write(Uint8List.fromList(const [0x25, 0xE2, 0xE3, 0xCF, 0xD3, 0x0A]));
   }
 
-  final File _file;
-  final RandomAccessFile _out;
+  // Large streams are kept by reference, so they are copied only once.
+  final _out = BytesBuilder(copy: false);
   final _offsets = <int>[0];
-  int _position = 0;
   int root = 0;
 
-  void write(List<int> bytes) {
-    _out.writeFromSync(bytes);
-    _position += bytes.length;
-  }
+  void _write(Uint8List bytes) => _out.add(bytes);
 
-  void _text(String s) => write(ascii.encode(s));
-
-  void copyRange(File from, int offset, int length) {
-    final f = from.openSync();
-    try {
-      f.setPositionSync(offset);
-      var left = length;
-      while (left > 0) {
-        final part = f.readSync(left < 1 << 20 ? left : 1 << 20);
-        if (part.isEmpty) {
-          throw const ImageProblem(
-            'The image changed while it was being read.',
-          );
-        }
-        write(part);
-        left -= part.length;
-      }
-    } finally {
-      f.closeSync();
-    }
-  }
+  void _text(String s) => _write(ascii.encode(s));
 
   int reserve() {
     _offsets.add(0);
@@ -382,26 +339,23 @@ class _PdfFile {
 
   int addObject(String body, [int? id]) {
     id ??= reserve();
-    _offsets[id] = _position;
+    _offsets[id] = _out.length;
     _text('$id 0 obj\n$body\nendobj\n');
     return id;
   }
 
-  int addStream(String dict, void Function(_PdfFile out) body) {
+  int addStream(String dict, List<Uint8List> parts) {
     final id = reserve();
-    final length = reserve();
-    _offsets[id] = _position;
-    _text('$id 0 obj\n<<$dict /Length $length 0 R>>\nstream\n');
-    final start = _position;
-    body(this);
-    final size = _position - start;
+    final length = parts.fold(0, (sum, p) => sum + p.length);
+    _offsets[id] = _out.length;
+    _text('$id 0 obj\n<<$dict /Length $length>>\nstream\n');
+    parts.forEach(_write);
     _text('\nendstream\nendobj\n');
-    addObject('$size', length);
     return id;
   }
 
-  void finish() {
-    final start = _position;
+  Uint8List finish() {
+    final start = _out.length;
     _text('xref\n0 ${_offsets.length}\n0000000000 65535 f \n');
     for (final o in _offsets.skip(1)) {
       _text('${o.toString().padLeft(10, '0')} 00000 n \n');
@@ -410,11 +364,6 @@ class _PdfFile {
       'trailer\n<</Size ${_offsets.length} /Root $root 0 R>>\n'
       'startxref\n$start\n%%EOF\n',
     );
-    _out.closeSync();
-  }
-
-  void abort() {
-    _out.closeSync();
-    if (_file.existsSync()) _file.deleteSync();
+    return _out.takeBytes();
   }
 }

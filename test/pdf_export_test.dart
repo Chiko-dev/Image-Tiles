@@ -25,12 +25,9 @@ List<(String, Uint8List)> images(Uint8List pdf) {
   final text = latin1.decode(pdf);
   return [
     for (final m in RegExp(
-      r'<<(/Type /XObject /Subtype /Image .*?) /Length (\d+) 0 R>>\nstream\n',
+      r'<<(/Type /XObject /Subtype /Image .*?) /Length (\d+)>>\nstream\n',
     ).allMatches(text))
-      () {
-        final n = RegExp('\n${m[2]} 0 obj\n(\\d+)\n').firstMatch(text)![1]!;
-        return (m[1]!, Uint8List.sublistView(pdf, m.end, m.end + int.parse(n)));
-      }(),
+      (m[1]!, Uint8List.sublistView(pdf, m.end, m.end + int.parse(m[2]!))),
   ];
 }
 
@@ -52,17 +49,14 @@ Uint8List unfilter(List<int> data, int stride, int bpp) {
 }
 
 void main() {
-  late Directory dir;
-  setUp(() => dir = Directory.systemTemp.createTempSync('image_tiles_test'));
-  tearDown(() => dir.deleteSync(recursive: true));
+  Uint8List fixture(String name) =>
+      File('test/fixtures/$name').readAsBytesSync();
 
-  Future<Uint8List> export(String fixture) async {
-    final art = await Artwork.open('test/fixtures/$fixture', fixture);
-    final out = '${dir.path}/out.pdf';
-    await art.export(layout, out);
+  Future<Uint8List> export(String name) async {
+    final art = await Artwork.open(fixture(name), name);
+    final pdf = await art.export(layout);
     art.dispose();
-    expect(dir.listSync(), hasLength(1), reason: 'scratch files are removed');
-    return File(out).readAsBytesSync();
+    return pdf;
   }
 
   test('a JPEG goes into the PDF byte for byte, once', () async {
@@ -83,11 +77,8 @@ void main() {
     final color = unfilter(zlib.decode(colorData), 40 * 3, 3);
     final alpha = unfilter(zlib.decode(alphaData), 40, 1);
 
-    final src = SourceImage.probe('test/fixtures/noise_rgba.png')! as PngSource;
-    final file = File(src.path).readAsBytesSync();
-    final packed = [
-      for (final (at, n) in src.dataChunks) ...file.sublist(at, at + n),
-    ];
+    final src = SourceImage.probe(fixture('noise_rgba.png'))! as PngSource;
+    final packed = [for (final part in src.dataChunks) ...part];
     final original = unfilter(zlib.decode(packed), 40 * 4, 4);
     for (var i = 0; i < 40 * 48; i++) {
       expect([
@@ -117,7 +108,7 @@ void main() {
   test(
     'a photo stored sideways opens upright, on screen and in its size',
     () async {
-      final art = await Artwork.open('test/fixtures/sideways.jpg', 'x');
+      final art = await Artwork.open(fixture('sideways.jpg'), 'x');
       expect((art.pixelW, art.pixelH), (30, 60));
       expect((art.preview.width, art.preview.height), (30, 60));
       final px = (await art.preview.toByteData(
@@ -134,22 +125,13 @@ void main() {
   );
 
   test('damaged and unknown files give a readable message', () async {
-    final cut = File('${dir.path}/cut.png');
-    final whole = File('test/fixtures/noise_rgba.png').readAsBytesSync();
-    cut.writeAsBytesSync(whole.sublist(0, whole.length ~/ 2));
-    await expectLater(
-      Artwork.open(cut.path, 'cut'),
-      throwsA(isA<ImageProblem>()),
-    );
-    cut.writeAsStringSync('8BPS this is not a picture');
-    await expectLater(
-      Artwork.open(cut.path, 'cut'),
-      throwsA(isA<ImageProblem>()),
-    );
-    cut.writeAsBytesSync([]);
-    await expectLater(
-      Artwork.open(cut.path, 'cut'),
-      throwsA(isA<ImageProblem>()),
-    );
+    final whole = fixture('noise_rgba.png');
+    for (final bad in [
+      Uint8List.sublistView(whole, 0, whole.length ~/ 2),
+      Uint8List.fromList('8BPS this is not a picture'.codeUnits),
+      Uint8List(0),
+    ]) {
+      await expectLater(Artwork.open(bad, 'bad'), throwsA(isA<ImageProblem>()));
+    }
   });
 }

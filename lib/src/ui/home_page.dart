@@ -1,20 +1,16 @@
 import 'dart:async';
-import 'dart:io';
 
-import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:path_provider/path_provider.dart';
-import 'package:share_plus/share_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../engine/paper.dart';
 import '../engine/source_image.dart';
+import '../platform/platform.dart' as platform;
 import 'artwork.dart';
 import 'board.dart';
 import 'board_view.dart';
-import 'native.dart';
 import 'paper_picker.dart';
 import 'sheet_slider.dart';
 import 'theme.dart';
@@ -49,9 +45,7 @@ class HomePageState extends State<HomePage> {
   void initState() {
     super.initState();
     unawaited(
-      Native.listenForImages((path) async {
-        await open(path, path.split('/').last);
-      }),
+      platform.listenForImages((name, bytes) async => open(bytes, name)),
     );
   }
 
@@ -63,116 +57,61 @@ class HomePageState extends State<HomePage> {
 
   // Opening -----------------------------------------------------------------
 
-  Future<void> _chooseSource() async {
-    final photos = await showModalBottomSheet<bool>(
-      context: context,
-      showDragHandle: true,
-      backgroundColor: Tint.panel,
-      constraints: const BoxConstraints(maxWidth: 520),
-      builder: (context) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            ListTile(
-              leading: const Icon(Icons.photo_library_outlined),
-              title: const Text('Photos'),
-              subtitle: const Text('Art saved to your photo library'),
-              onTap: () => Navigator.pop(context, true),
-            ),
-            ListTile(
-              leading: const Icon(Icons.folder_outlined),
-              title: const Text('Files'),
-              subtitle: const Text(
-                'Exports from any art app, or cloud storage',
-              ),
-              onTap: () => Navigator.pop(context, false),
-            ),
-            const SizedBox(height: 12),
-          ],
-        ),
-      ),
-    );
+  Future<void> _choose() async {
+    final photos = platform.hasSeparatePhotoPicker ? await _askWhere() : false;
     if (photos == null) return;
     try {
-      final picked = await FilePicker.pickFile(
-        type: photos ? FileType.image : FileType.any,
-        // The default lets iOS hand over a converted copy. This asks for the
-        // original file.
-        darwinOptions: const DarwinOptions(
-          assetRepresentationMode: DarwinAssetRepresentationMode.current,
-        ),
-      );
-      if (picked == null || !mounted) return;
-      setState(() => _busy = 'Opening your art');
-      final copy = await _keepCopy(picked.name, picked.readAsByteStream());
-      await open(copy, picked.name);
-    } on PlatformException catch (e) {
-      _say('That image could not be loaded. ${e.message ?? ''}');
-    } on FileSystemException {
-      _say(
-        'That image could not be copied. Check that your device has free space.',
-      );
-    } finally {
-      if (mounted) setState(() => _busy = null);
+      final picked = await platform.pickImage(photos: photos);
+      if (picked != null) await open(picked.$2, picked.$1);
+    } on Exception {
+      _say('That image could not be loaded. Try saving it to Files first.');
     }
   }
 
-  /// Pickers hand out temporary files that can vanish before the export.
-  Future<String> _keepCopy(String name, Stream<Uint8List> bytes) async {
-    final dir = await _artFolder();
-    await dir.create(recursive: true);
-    final file = File('${dir.path}/${DateTime.now().microsecondsSinceEpoch}');
-    final out = file.openWrite();
-    try {
-      await out.addStream(bytes);
-    } finally {
-      await out.close();
-    }
-    return file.path;
-  }
+  Future<bool?> _askWhere() => showModalBottomSheet<bool>(
+    context: context,
+    showDragHandle: true,
+    backgroundColor: Tint.panel,
+    constraints: const BoxConstraints(maxWidth: 520),
+    builder: (context) => SafeArea(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          ListTile(
+            leading: const Icon(Icons.photo_library_outlined),
+            title: const Text('Photos'),
+            subtitle: const Text('Art saved to your photo library'),
+            onTap: () => Navigator.pop(context, true),
+          ),
+          ListTile(
+            leading: const Icon(Icons.folder_outlined),
+            title: const Text('Files'),
+            subtitle: const Text('Exports from any art app, or cloud storage'),
+            onTap: () => Navigator.pop(context, false),
+          ),
+          const SizedBox(height: 12),
+        ],
+      ),
+    ),
+  );
 
-  /// Takes over the file at [path] and deletes it once it is replaced.
   @visibleForTesting
-  Future<void> open(String path, String name) async {
-    if (mounted) setState(() => _busy = 'Opening your art');
+  Future<void> open(Uint8List bytes, String name) async {
+    if (!mounted) return;
+    setState(() => _busy = 'Opening your art');
     try {
-      final art = await Artwork.open(path, name);
+      final art = await Artwork.open(bytes, name);
       if (!mounted) return art.dispose();
-      final previous = board.art?.path;
       setState(() {
         board.setArt(art);
         _teaching = !(_prefs.getBool('taught') ?? false);
       });
-      if (previous != null && previous != path) _forget(previous);
-      unawaited(_forgetEarlierSessions());
     } on ImageProblem catch (e) {
       _say(e.message);
-      _forget(path);
     } finally {
       if (mounted) setState(() => _busy = null);
     }
   }
-
-  void _forget(String path) =>
-      File(path).delete().then((_) {}, onError: (_) {});
-
-  /// The last image of an earlier session has no one left to delete it.
-  Future<void> _forgetEarlierSessions() async {
-    try {
-      final dir = await _artFolder();
-      await for (final file in dir.list()) {
-        final old = DateTime.now().difference((await file.stat()).modified);
-        if (file.path != board.art?.path && old > const Duration(minutes: 10)) {
-          await file.delete();
-        }
-      }
-    } on Exception {
-      // Only frees space, so it can wait for the next image.
-    }
-  }
-
-  static Future<Directory> _artFolder() async =>
-      Directory('${(await getApplicationSupportDirectory()).path}/art');
 
   void _taught() {
     unawaited(_prefs.setBool('taught', true));
@@ -186,69 +125,51 @@ class HomePageState extends State<HomePage> {
     return box.localToGlobal(Offset.zero) & box.size;
   }
 
+  /// The PDF is made before the menu opens, because browsers only allow
+  /// sharing right after a tap.
   Future<void> _export() async {
-    final anchor = _exportAnchor;
-    final action = await showModalBottomSheet<_ExportAction>(
-      context: context,
-      showDragHandle: true,
-      backgroundColor: Tint.panel,
-      constraints: const BoxConstraints(maxWidth: 520),
-      isScrollControlled: true,
-      builder: (context) => _ExportMenu(board: board, inches: _inches),
-    );
-    final art = board.art;
-    if (action == null || art == null || !mounted) return;
-
+    final art = board.art!;
     final layout = board.layout;
-    final sheets = layout.count == 1 ? '1 sheet' : '${layout.count} sheets';
-    setState(() => _busy = 'Making $sheets');
+    final name =
+        '${_baseName(art.name)} - ${layout.cols}x${layout.rows} '
+        '${layout.sheet.paper.name}.pdf';
+    final anchor = _exportAnchor;
     try {
-      final dir = Directory('${(await getTemporaryDirectory()).path}/sheets');
-      if (dir.existsSync()) dir.deleteSync(recursive: true);
-      dir.createSync(recursive: true);
-      final name =
-          '${_baseName(art.name)} - ${layout.cols}x${layout.rows} '
-          '${layout.sheet.paper.name}.pdf';
-      final path = '${dir.path}/$name';
-      await art.export(layout, path);
+      final sheets = layout.count == 1 ? '1 sheet' : '${layout.count} sheets';
+      setState(() => _busy = 'Making $sheets');
+      final Uint8List pdf;
+      try {
+        pdf = await art.export(layout);
+      } finally {
+        if (mounted) setState(() => _busy = null);
+      }
       if (!mounted) return;
-      setState(() => _busy = null);
-
+      final action = await showModalBottomSheet<_ExportAction>(
+        context: context,
+        showDragHandle: true,
+        backgroundColor: Tint.panel,
+        constraints: const BoxConstraints(maxWidth: 520),
+        isScrollControlled: true,
+        builder: (context) => _ExportMenu(board: board, inches: _inches),
+      );
       switch (action) {
         case _ExportAction.print:
-          await Native.printPdf(
-            path,
-            name: name,
-            pageWmm: layout.sheet.pageW,
-            pageHmm: layout.sheet.pageH,
-            pages: layout.count,
-            anchor: anchor,
-          );
+          await platform.printPdf(pdf, name, layout, anchor);
         case _ExportAction.share:
-          await SharePlus.instance.share(
-            ShareParams(
-              files: [XFile(path, mimeType: 'application/pdf')],
-              sharePositionOrigin: anchor,
-            ),
-          );
+          await platform.sharePdf(pdf, name, anchor);
         case _ExportAction.save:
-          final saved = await FilePicker.saveFile(
-            fileName: name,
-            mimeType: 'application/pdf',
-            bytes: await File(path).readAsBytes(),
-          );
-          if (saved != null) _say('Saved $name');
+          if (await platform.savePdf(pdf, name)) _say('Saved $name');
+        case null:
+          break;
       }
     } on ImageProblem catch (e) {
       _say(e.message);
-    } on FileSystemException {
-      _say(
-        'The sheets could not be written. Check that your device has free space.',
-      );
     } on PlatformException catch (e) {
       _say(e.message ?? 'That did not work. Try Share instead.');
-    } finally {
-      if (mounted) setState(() => _busy = null);
+    } on Exception {
+      _say(
+        'The sheets could not be made. Check that your device has free space.',
+      );
     }
   }
 
@@ -361,7 +282,7 @@ class HomePageState extends State<HomePage> {
   Widget _emptyPrompt() => Padding(
     padding: const EdgeInsets.only(bottom: 72),
     child: FilledButton.icon(
-      onPressed: _chooseSource,
+      onPressed: _choose,
       style: FilledButton.styleFrom(
         minimumSize: const Size(0, 54),
         padding: const EdgeInsets.symmetric(horizontal: 24),
@@ -442,7 +363,7 @@ class HomePageState extends State<HomePage> {
           ),
           const SizedBox(width: 10),
           IconButton.filled(
-            onPressed: _chooseSource,
+            onPressed: _choose,
             tooltip: 'Open an image',
             iconSize: 28,
             style: IconButton.styleFrom(
@@ -571,20 +492,24 @@ class _ExportMenu extends StatelessWidget {
                 ],
               ),
             ),
-            _tile(
-              context,
-              _ExportAction.print,
-              Icons.print_outlined,
-              'Print',
-              'Send straight to a printer',
-            ),
-            _tile(
-              context,
-              _ExportAction.share,
-              Icons.ios_share,
-              'Share',
-              'Send the PDF to another app or person',
-            ),
+            if (platform.canPrint)
+              _tile(
+                context,
+                _ExportAction.print,
+                Icons.print_outlined,
+                'Print',
+                'Send straight to a printer',
+              ),
+            if (platform.canShare)
+              _tile(
+                context,
+                _ExportAction.share,
+                Icons.ios_share,
+                platform.canPrint ? 'Share' : 'Print or share',
+                platform.canPrint
+                    ? 'Send the PDF to another app or person'
+                    : 'Choose Print, or send the PDF to another app',
+              ),
             _tile(
               context,
               _ExportAction.save,

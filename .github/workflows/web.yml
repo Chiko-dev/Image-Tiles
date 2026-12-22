@@ -1,0 +1,45 @@
+name: Website
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ['**.md']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: website
+
+jobs:
+  # Playwright's WebKit is the engine inside Safari, which every iPad browser uses.
+  test:
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: subosito/flutter-action@v2
+        with: { flutter-version: 3.50.4, cache: true }
+      - uses: actions/setup-node@v7
+        with: { node-version: 24 }
+      - run: flutter build web --release --no-web-resources-cdn --base-href /Image-Tiles/
+      - run: npm install --no-save playwright@1.63.0 && npx playwright install webkit
+      - run: node e2e/web_test.mjs webkit shots
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with: { name: safari-screenshots, path: shots }
+      - uses: actions/upload-pages-artifact@v5
+        with: { path: build/web }
+
+  publish:
+    needs: test
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@v5

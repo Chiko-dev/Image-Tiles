@@ -1,5 +1,6 @@
-import 'dart:io';
 import 'dart:typed_data';
+
+import 'zlib.dart';
 
 /// The image cannot be opened or exported. [message] is shown to the user.
 class ImageProblem implements Exception {
@@ -11,9 +12,10 @@ class ImageProblem implements Exception {
 
 /// What a file contains, read from its header without decoding any pixels.
 sealed class SourceImage {
-  const SourceImage(this.path, this.pixelW, this.pixelH);
+  const SourceImage(this.bytes, this.pixelW, this.pixelH);
 
-  final String path;
+  /// The whole file, exactly as it was opened.
+  final Uint8List bytes;
 
   /// Pixel size as stored in the file, before any EXIF orientation.
   final int pixelW;
@@ -27,22 +29,17 @@ sealed class SourceImage {
   int get displayH => _sideways ? pixelW : pixelH;
 
   /// Returns null when the format needs the platform's own decoder.
-  static SourceImage? probe(String path) {
-    final file = File(path).openSync();
+  static SourceImage? probe(Uint8List bytes) {
+    if (bytes.length < 8) {
+      throw const ImageProblem('This file is empty or damaged.');
+    }
     try {
-      final head = file.readSync(8);
-      if (head.length < 8) {
-        throw const ImageProblem('This file is empty or damaged.');
-      }
-      if (head[0] == 0xFF && head[1] == 0xD8) return JpegSource._parse(path);
-      if (_matches(head, 0, const [0x89, 0x50, 0x4E, 0x47, 13, 10, 26, 10])) {
-        return PngSource._parse(path, file);
-      }
+      if (bytes[0] == 0xFF && bytes[1] == 0xD8) return JpegSource._parse(bytes);
+      const png = [0x89, 0x50, 0x4E, 0x47, 13, 10, 26, 10];
+      if (_matches(bytes, 0, png)) return PngSource._parse(bytes);
       return null;
     } on RangeError {
       throw const ImageProblem('This image file is damaged.');
-    } finally {
-      file.closeSync();
     }
   }
 }
@@ -50,7 +47,7 @@ sealed class SourceImage {
 /// A JPEG whose compressed bytes can go into a PDF untouched.
 class JpegSource extends SourceImage {
   const JpegSource._(
-    super.path,
+    super.bytes,
     super.pixelW,
     super.pixelH, {
     required this.components,
@@ -67,8 +64,7 @@ class JpegSource extends SourceImage {
   final bool inverted;
   final Uint8List? icc;
 
-  static JpegSource? _parse(String path) {
-    final b = File(path).readAsBytesSync();
+  static JpegSource? _parse(Uint8List b) {
     final d = ByteData.sublistView(b);
     int? w, h, comps;
     var orientation = 1;
@@ -123,7 +119,7 @@ class JpegSource extends SourceImage {
       icc.add(iccParts[k]!);
     }
     return JpegSource._(
-      path,
+      b,
       w,
       h,
       components: comps!,
@@ -137,14 +133,14 @@ class JpegSource extends SourceImage {
 /// A PNG whose pixel data can go into a PDF without being re-rendered.
 class PngSource extends SourceImage {
   const PngSource._(
-    super.path,
+    super.bytes,
     super.pixelW,
     super.pixelH, {
     required this.bitDepth,
     required this.colorType,
     required this.palette,
     required this.transparency,
-    required this.icc,
+    required this.packedIcc,
     required this.dataChunks,
   });
 
@@ -154,50 +150,49 @@ class PngSource extends SourceImage {
 
   /// Raw tRNS chunk.
   final Uint8List? transparency;
-  final Uint8List? icc;
 
-  /// Offset and length of each IDAT payload.
-  final List<(int, int)> dataChunks;
+  /// Raw iCCP chunk.
+  final Uint8List? packedIcc;
+
+  /// The payload of each IDAT chunk. Together they form one zlib stream.
+  final List<Uint8List> dataChunks;
 
   bool get hasAlphaChannel => colorType == 4 || colorType == 6;
   int get colorChannels => colorType == 2 || colorType == 6 ? 3 : 1;
 
-  static PngSource? _parse(String path, RandomAccessFile f) {
-    final size = f.lengthSync();
+  static PngSource? _parse(Uint8List b) {
+    final size = b.length;
+    final d = ByteData.sublistView(b);
     int? w, h, depth, type;
     Uint8List? palette, trns, iccChunk;
-    final data = <(int, int)>[];
+    final data = <Uint8List>[];
     var p = 8;
     while (p + 12 <= size) {
-      f.setPositionSync(p);
-      final head = f.readSync(8);
-      final len = ByteData.sublistView(head).getUint32(0);
-      final name = String.fromCharCodes(head, 4, 8);
+      final len = d.getUint32(p);
+      final name = String.fromCharCodes(b, p + 4, p + 8);
       final start = p + 8;
       if (start + len + 4 > size) {
         throw const ImageProblem('This PNG is incomplete. Export it again.');
       }
-      Uint8List read() => f.readSync(len);
+      final body = Uint8List.sublistView(b, start, start + len);
       switch (name) {
         case 'IHDR':
-          final b = read();
-          final d = ByteData.sublistView(b);
-          w = d.getUint32(0);
-          h = d.getUint32(4);
-          depth = b[8];
-          type = b[9];
+          w = d.getUint32(start);
+          h = d.getUint32(start + 4);
+          depth = body[8];
+          type = body[9];
           // Interlaced rows are stored in an order PDF has no filter for.
-          if (b[12] != 0) return null;
+          if (body[12] != 0) return null;
         case 'CgBI':
           return null;
         case 'PLTE':
-          palette = read();
+          palette = body;
         case 'tRNS':
-          trns = read();
+          trns = body;
         case 'iCCP':
-          iccChunk = read();
+          iccChunk = body;
         case 'IDAT':
-          data.add((start, len));
+          data.add(body);
         case 'IEND':
           p = size;
           continue;
@@ -211,24 +206,26 @@ class PngSource extends SourceImage {
       throw const ImageProblem('This PNG is damaged.');
     }
     return PngSource._(
-      path,
+      b,
       w,
       h,
       bitDepth: depth!,
       colorType: type!,
       palette: palette,
       transparency: trns,
-      icc: _readIccp(iccChunk, type == 0 || type == 4 ? 1 : 3),
+      packedIcc: iccChunk,
       dataChunks: data,
     );
   }
 
-  static Uint8List? _readIccp(Uint8List? chunk, int channels) {
+  /// The embedded colour profile, or null when there is no usable one.
+  Future<Uint8List?> readIcc() async {
+    final chunk = packedIcc;
     if (chunk == null) return null;
     try {
-      final nameEnd = chunk.indexOf(0);
-      final raw = zlib.decode(Uint8List.sublistView(chunk, nameEnd + 2));
-      return _usableIcc(Uint8List.fromList(raw), channels);
+      final start = chunk.indexOf(0) + 2;
+      final icc = await inflate(Uint8List.sublistView(chunk, start));
+      return _usableIcc(icc, colorType == 3 ? 3 : colorChannels);
     } on Object {
       // A broken profile only affects colour matching; viewers ignore it too.
       return null;

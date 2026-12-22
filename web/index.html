@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <base href="$FLUTTER_BASE_HREF">
+  <meta charset="UTF-8">
+  <title>Image Tiles</title>
+  <meta name="description" content="Split artwork across printable sheets with no quality loss.">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <meta name="theme-color" content="#0E0E10">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Image Tiles">
+  <link rel="apple-touch-icon" href="icons/Icon-192.png">
+  <link rel="icon" type="image/png" href="favicon.png">
+  <link rel="manifest" href="manifest.json">
+  <style>
+    /* touch-action keeps Safari from zooming the page during a pinch. */
+    html, body { margin: 0; height: 100%; background: #0E0E10; touch-action: none; overscroll-behavior: none; }
+    #loading { position: fixed; inset: 0; display: grid; place-items: center; color: #A9A9B2; font: 16px system-ui, sans-serif; }
+  </style>
+</head>
+<body>
+  <div id="loading">Loading Image Tiles</div>
+  <noscript>Image Tiles needs JavaScript.</noscript>
+  <script>
+    addEventListener('flutter-first-frame', () => document.getElementById('loading')?.remove());
+    // iPad Safari sends its own pinch events on top of touches.
+    for (const type of ['gesturestart', 'gesturechange'])
+      document.addEventListener(type, (e) => e.preventDefault(), { passive: false });
+  </script>
+  <script src="flutter_bootstrap.js" async></script>
+</body>
+</html>
