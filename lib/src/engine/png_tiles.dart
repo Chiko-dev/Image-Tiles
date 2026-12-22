@@ -204,12 +204,7 @@ class _Cutter {
     final out = <Uint8List>[];
     final rows = StreamIterator(art.rows);
     final sinceBreak = Stopwatch()..start();
-    final marks = layout.count > 1 && layout.sheet.marginMm >= 4;
-    final gap = perMm.ceil();
-    // Cut lines lie just inside the white border, so they cover no art.
-    final cut = layout.count > 1 && layout.sheet.marginMm >= 1
-        ? math.min(_margin, math.max(1, (0.3 * perMm).round()))
-        : 0;
+    final cut = math.max(1, (0.3 * perMm).round());
     final dash = math.max(2, (cutDashMm * perMm).round());
     try {
       for (var r = 0; r < layout.rows; r++) {
@@ -217,7 +212,11 @@ class _Cutter {
         final pageH = cellH + 2 * _margin;
         final pages = [
           for (var c = 0; c < layout.cols; c++)
-            _Page(_cutsX[c + 1] - _cutsX[c] + 2 * _margin, _pixel),
+            _Page(
+              _cutsX[c + 1] - _cutsX[c] + 2 * _margin,
+              _pixel,
+              _piece(c, r),
+            ),
         ];
         for (var y = 0; y < pageH; y++) {
           final row = _cutsY[r] + y - _margin - _artY;
@@ -238,35 +237,7 @@ class _Cutter {
                 );
               }
             }
-            if (cut > 0) {
-              final end = page.width - _margin;
-              if (inCell && (y - _margin) ~/ dash % 2 == 0) {
-                page
-                  ..line(_margin - cut, _margin)
-                  ..line(end, end + cut);
-              }
-              final beside =
-                  y >= _margin - cut && y < _margin ||
-                  y >= _margin + cellH && y < _margin + cellH + cut;
-              if (beside) {
-                for (var x = _margin; x < end; x += 2 * dash) {
-                  page.line(x, math.min(x + dash, end));
-                }
-              }
-            }
-            if (marks && !inCell) {
-              final right = page.width - _margin;
-              if (y == _margin - 1 || y == _margin + cellH) {
-                page
-                  ..line(0, _margin - gap)
-                  ..line(right + gap, page.width);
-              }
-              if (y < _margin - gap || y >= _margin + cellH + gap) {
-                page
-                  ..line(_margin - 1, _margin)
-                  ..line(right, right + 1);
-              }
-            }
+            page.addCutLines(y, cut, dash);
             await page.write();
           }
           // Lets a browser draw its progress ring now and then.
@@ -285,6 +256,22 @@ class _Cutter {
       await rows.cancel();
     }
     return out;
+  }
+
+  /// The piece to cut out of a page, in its pixels.
+  ({int left, int top, int right, int bottom})? _piece(int col, int row) {
+    final p = layout.cutPiece(col, row);
+    if (p == null) return null;
+    final s = layout.sheet;
+    int place(double mm, double cell, int pixels) =>
+        _margin + (mm == cell ? pixels : (mm * perMm).round());
+    final w = _cutsX[col + 1] - _cutsX[col], h = _cutsY[row + 1] - _cutsY[row];
+    return (
+      left: place(p.left, s.cellW, w),
+      top: place(p.top, s.cellH, h),
+      right: place(p.right, s.cellW, w),
+      bottom: place(p.bottom, s.cellH, h),
+    );
   }
 
   Uint8List _file(int width, int height, Uint8List data) {
@@ -326,12 +313,13 @@ class _Cutter {
 
 /// One PNG that is being written.
 class _Page {
-  _Page(this.width, this._pixel)
+  _Page(this.width, this._pixel, this._piece)
     : _row = Uint8List(width * _pixel),
       _line = Uint8List(width * _pixel + 1);
 
   final int width;
   final int _pixel;
+  final ({int left, int top, int right, int bottom})? _piece;
   final Uint8List _row, _line;
   final _packer = RowPacker();
 
@@ -340,8 +328,26 @@ class _Page {
   void copy(Uint8List art, int from, int to, int count) =>
       _row.setRange(to * _pixel, (to + count) * _pixel, art, from * _pixel);
 
-  /// Part of a gray cut line or trim mark.
-  void line(int from, int to) {
+  /// Adds row [y] of the dashes around the piece. They lie just outside it, on
+  /// blank paper or in the white border, so they cover no art.
+  void addCutLines(int y, int thick, int dash) {
+    final p = _piece;
+    if (p == null) return;
+    if (y >= p.top && y < p.bottom && (y - p.top) ~/ dash % 2 == 0) {
+      _dash(p.left - thick, p.left);
+      _dash(p.right, p.right + thick);
+    }
+    if (y >= p.top - thick && y < p.top ||
+        y >= p.bottom && y < p.bottom + thick) {
+      for (var x = p.left; x < p.right; x += 2 * dash) {
+        _dash(x, math.min(x + dash, p.right));
+      }
+    }
+  }
+
+  void _dash(int from, int to) {
+    from = math.max(0, from);
+    to = math.min(to, width);
     if (from < to) _row.fillRange(from * _pixel, to * _pixel, 95);
   }
 

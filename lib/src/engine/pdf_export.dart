@@ -3,7 +3,6 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'layout.dart';
-import 'paper.dart';
 import 'png_split.dart';
 import 'sharpen.dart';
 import 'source_image.dart';
@@ -328,8 +327,8 @@ void _addPages(_PdfFile pdf, TileLayout l, int image, int orientation) {
         )
         ..writeln('${_orient(orientation)} cm /Art Do')
         ..writeln('Q');
-      if (l.count > 1 && s.marginMm >= 1) _addCutLines(content, s);
-      if (l.count > 1 && s.marginMm >= 4) _addMarks(content, l, col, row);
+      _addCutLines(content, l, col, row);
+      if (l.count > 1 && s.marginMm >= 4) _addLabel(content, l, col, row);
       final bytes = ascii.encode(content.toString());
       final stream = pdf.addStream('', [bytes]);
       pages.add(
@@ -369,42 +368,41 @@ String _orient(int orientation) => switch (orientation) {
 /// Length of a cut line's dashes and of the gaps between them.
 const cutDashMm = 4.0;
 
-/// Dashes where the white border meets the artwork. They lie just inside the
-/// border, so they cover no art and fall away with it.
-void _addCutLines(StringBuffer out, Sheet s) {
+/// Dashes around the part of the drawing on this sheet. They lie just outside
+/// it, on blank paper or in the white border, so they cover no art.
+void _addCutLines(StringBuffer out, TileLayout l, int col, int row) {
+  final piece = l.cutPiece(col, row);
+  if (piece == null) return;
   const width = 0.3;
-  final m = s.marginMm - width / 2;
+  final s = l.sheet;
+  final left = s.marginMm + piece.left - width / 2;
+  final right = s.marginMm + piece.right + width / 2;
+  final top = s.pageH - s.marginMm - piece.top + width / 2;
+  final bottom = s.pageH - s.marginMm - piece.bottom - width / 2;
   out
     ..writeln('q 0.35 G ${_pt(width)} w')
-    ..writeln('[${_pt(cutDashMm)} ${_pt(cutDashMm)}] 0 d')
-    ..writeln(
-      '${_pt(m)} ${_pt(m)} ${_pt(s.pageW - 2 * m)} ${_pt(s.pageH - 2 * m)} '
-      're S',
-    )
-    ..writeln('Q');
+    ..writeln('[${_pt(cutDashMm)} ${_pt(cutDashMm)}] 0 d');
+  for (final (x1, y1, x2, y2) in [
+    (left, top, right, top),
+    (left, bottom, right, bottom),
+    (left, top, left, bottom),
+    (right, top, right, bottom),
+  ]) {
+    out.writeln('${_pt(x1)} ${_pt(y1)} m ${_pt(x2)} ${_pt(y2)} l S');
+  }
+  out.writeln('Q');
 }
 
-/// Trim marks and a label, all inside the margin that gets cut away.
-void _addMarks(StringBuffer out, TileLayout l, int col, int row) {
+/// Names the sheet, inside the margin that gets cut away.
+void _addLabel(StringBuffer out, TileLayout l, int col, int row) {
   final s = l.sheet;
   final m = s.marginMm;
-  out.writeln('q 0.45 G 0.25 w');
-  for (final x in [m, s.pageW - m]) {
-    for (final y in [m, s.pageH - m]) {
-      final dx = x == m ? -1 : 1;
-      final dy = y == m ? -1 : 1;
-      out
-        ..writeln('${_pt(x + dx)} ${_pt(y)} m ${_pt(x + dx * m)} ${_pt(y)} l S')
-        ..writeln(
-          '${_pt(x)} ${_pt(y + dy)} m ${_pt(x)} ${_pt(y + dy * m)} l S',
-        );
-    }
-  }
   final text =
       '${TileLayout.label(col, row)}   '
       'row ${row + 1} of ${l.rows}, column ${col + 1} of ${l.cols}   '
       'print at 100% on ${s.paper.name}';
   out
+    ..writeln('q')
     ..writeln(
       '0.45 g BT /F 6 Tf ${_pt(m + 4)} ${_pt(m - 2.6)} Td ($text) Tj ET',
     )

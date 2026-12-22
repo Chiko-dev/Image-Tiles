@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import '../engine/layout.dart';
+import '../engine/outline.dart';
 import '../engine/pdf_export.dart';
 import '../engine/png_tiles.dart' show keepsPixels;
 import '../engine/sharpen.dart';
@@ -26,6 +27,9 @@ class Artwork {
     this.pixelW,
     this.pixelH,
   );
+
+  /// Where the drawing is, without the blank paper around it.
+  late final Outline outline;
 
   final String name;
   final Uint8List _bytes;
@@ -53,7 +57,9 @@ class Artwork {
         source,
         _previewSide,
       );
-      return Artwork._(name, bytes, source, preview, w, h);
+      final art = Artwork._(name, bytes, source, preview, w, h);
+      art.outline = await art._findOutline();
+      return art;
     } on Object {
       throw ImageProblem(
         source == null
@@ -112,6 +118,15 @@ class Artwork {
       throw ImageProblem(tooLarge);
     }
     return pixels;
+  }
+
+  Future<Outline> _findOutline() async {
+    final w = preview.width, h = preview.height;
+    final scale = math.min(1.0, 2048 / math.max(w, h));
+    final smallW = math.max(1, (w * scale).round());
+    final smallH = math.max(1, (h * scale).round());
+    final all = ui.Rect.fromLTWH(0, 0, w.toDouble(), h.toDouble());
+    return findOutline(await _pixels(all, smallW, smallH), smallW, smallH);
   }
 
   /// The square with the most line work in it, for a close-up.

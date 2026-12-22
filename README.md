@@ -27,7 +27,9 @@ pixels, cut exactly between two of them, and note their printed size.
 
 Drag a corner of the art to turn it, or tap a corner for a quarter turn. In a PDF
 and in quarter-turned PNGs the original pixels stay as they are. PNGs at other
-angles have to be redrawn. Dashed lines mark where to cut off the white border.
+angles have to be redrawn. Dashed lines mark one
+rectangle around the drawing, across all sheets, so the pieces line up after
+cutting.
 
 Every saved export gets its own folder, such as `Anna - 2026-12-24`, inside the
 export folder you pick with the button next to Export. The folder button beside

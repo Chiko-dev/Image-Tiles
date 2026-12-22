@@ -315,6 +315,7 @@ class BoardViewState extends State<BoardView>
                     ),
                     area: area,
                     image: _board.art?.preview,
+                    outline: _board.art?.outline,
                     turning: () => _turning,
                     repaint: _repaint,
                   ),

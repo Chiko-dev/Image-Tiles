@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'outline.dart';
 import 'paper.dart';
 
 const maxSheets = 24;
@@ -111,6 +112,80 @@ class GridPlan {
   return (w * c.abs() + h * s.abs(), w * s.abs() + h * c.abs());
 }
 
+/// White left around the drawing when it is cut out.
+const cutSpaceMm = 3.0;
+
+/// One upright rectangle around the drawing, across all sheets. Cutting along
+/// it leaves pieces whose edges line up when they are joined.
+///
+/// Measured in millimetres from the middle of the poster.
+class CutBox {
+  const CutBox._(this.left, this.top, this.right, this.bottom);
+
+  factory CutBox.around({
+    required Outline outline,
+    required Sheet sheet,
+    required double cols,
+    required double rows,
+    required double artW,
+    required double artH,
+    required double dx,
+    required double dy,
+    required double angle,
+  }) {
+    final (c, s) = turn(angle);
+    var left = double.infinity, top = double.infinity;
+    var right = -double.infinity, bottom = -double.infinity;
+    for (final (u, v) in outline) {
+      final x = dx + u * artW * c - v * artH * s;
+      final y = dy + u * artW * s + v * artH * c;
+      left = math.min(left, x);
+      right = math.max(right, x);
+      top = math.min(top, y);
+      bottom = math.max(bottom, y);
+    }
+    // The space never reaches onto a sheet that has nothing drawn on it.
+    double low(double at, double count, double cell) {
+      final i = ((at / cell + count / 2) + 1e-6).floor();
+      return math.max(at - cutSpaceMm, (math.max(i, 0) - count / 2) * cell);
+    }
+
+    return CutBox._(
+      low(left, cols, sheet.cellW),
+      low(top, rows, sheet.cellH),
+      -low(-right, cols, sheet.cellW),
+      -low(-bottom, rows, sheet.cellH),
+    );
+  }
+
+  final double left, top, right, bottom;
+
+  /// The part on one sheet, from the top left of its printable area, or null
+  /// when nothing is drawn there. Sides that meet the next sheet are exactly 0
+  /// or the size of that area.
+  ({double left, double top, double right, double bottom})? piece(
+    int col,
+    int row,
+    double cols,
+    double rows,
+    Sheet sheet,
+  ) {
+    final x = (col - cols / 2) * sheet.cellW;
+    final y = (row - rows / 2) * sheet.cellH;
+    double within(double v, double size) =>
+        v < 1e-3 ? 0 : (v > size - 1e-3 ? size : v);
+    final piece = (
+      left: within(left - x, sheet.cellW),
+      top: within(top - y, sheet.cellH),
+      right: within(right - x, sheet.cellW),
+      bottom: within(bottom - y, sheet.cellH),
+    );
+    return piece.right - piece.left < 0.5 || piece.bottom - piece.top < 0.5
+        ? null
+        : piece;
+  }
+}
+
 /// A fully resolved poster: which sheets, and where the artwork sits on them.
 ///
 /// Poster coordinates are millimetres with the origin at the top left of the
@@ -125,6 +200,7 @@ class TileLayout {
     required this.artLeft,
     required this.artTop,
     this.angle = 0,
+    this.outline,
   });
 
   final Sheet sheet;
@@ -139,6 +215,28 @@ class TileLayout {
 
   /// Clockwise turn around the artwork's centre, in degrees.
   final double angle;
+
+  /// Where the drawing is. Without it no cut lines are printed.
+  final Outline? outline;
+
+  ({double left, double top, double right, double bottom})? cutPiece(
+    int col,
+    int row,
+  ) => _cut?.piece(col, row, cols.toDouble(), rows.toDouble(), sheet);
+
+  CutBox? get _cut => outline == null
+      ? null
+      : CutBox.around(
+          outline: outline!,
+          sheet: sheet,
+          cols: cols.toDouble(),
+          rows: rows.toDouble(),
+          artW: artW,
+          artH: artH,
+          dx: artLeft + (artW - cols * sheet.cellW) / 2,
+          dy: artTop + (artH - rows * sheet.cellH) / 2,
+          angle: angle,
+        );
 
   (double, double) get boxSize => turnedSize(artW, artH, angle);
 

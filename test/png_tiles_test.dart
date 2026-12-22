@@ -1,5 +1,6 @@
 import 'dart:io';
 import 'dart:typed_data';
+import 'dart:ui' as ui;
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image_tiles/src/engine/layout.dart';
@@ -106,6 +107,62 @@ void main() {
       art.dispose();
     });
   }
+
+  test('cut lines cover blank paper only', () async {
+    final recorder = ui.PictureRecorder();
+    ui.Canvas(recorder)
+      ..drawColor(const ui.Color(0xFFFFFFFF), ui.BlendMode.src)
+      ..drawOval(
+        const ui.Rect.fromLTRB(230, 60, 700, 1000),
+        ui.Paint()..color = const ui.Color(0xFF303030),
+      )
+      ..drawRect(
+        const ui.Rect.fromLTRB(500, 900, 760, 1130),
+        ui.Paint()..color = const ui.Color(0xFFF6F6F6),
+      );
+    final picture = await recorder.endRecording().toImage(900, 1200);
+    final png = await picture.toByteData(format: ui.ImageByteFormat.png);
+    final art = await Artwork.open(png!.buffer.asUint8List(), 'plant.png');
+    const sheet = Sheet();
+    for (final angle in [0.0, 17.0, 90.0]) {
+      Future<List<DecodedPixels>> export({required bool lines}) async => [
+        for (final file in await art.exportPngs(
+          TileLayout(
+            sheet: sheet,
+            cols: 2,
+            rows: 2,
+            artW: 270,
+            artH: 360,
+            artLeft: 60,
+            artTop: 90,
+            angle: angle,
+            outline: lines ? art.outline : null,
+          ),
+        ))
+          await platform.decodeFull(file),
+      ];
+      final plain = await export(lines: false);
+      final lined = await export(lines: true);
+      for (var i = 0; i < plain.length; i++) {
+        final (a, b) = (plain[i], lined[i]);
+        final margin = sheet.marginMm * a.width / sheet.pageW;
+        var dashes = 0;
+        for (var p = 0; p < a.rgba.length; p += 4) {
+          if (a.rgba[p] == b.rgba[p]) continue;
+          dashes++;
+          final x = p ~/ 4 % a.width, y = p ~/ 4 ~/ a.width;
+          final border =
+              x < margin + 1 ||
+              y < margin + 1 ||
+              x > a.width - margin - 2 ||
+              y > a.height - margin - 2;
+          if (!border) expect(a.rgba[p], 255, reason: 'sheet $i, $x, $y');
+        }
+        expect(dashes, greaterThan(50));
+      }
+    }
+    art.dispose();
+  });
 
   for (final quarters in [1, 2, 3]) {
     for (final name in ['noise_rgba.png', 'sideways.jpg']) {

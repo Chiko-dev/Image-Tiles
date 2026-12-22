@@ -4,6 +4,7 @@ import 'dart:ui' as ui;
 import 'package:material_ui/material_ui.dart';
 
 import '../engine/layout.dart';
+import '../engine/outline.dart';
 import '../engine/paper.dart';
 import '../engine/pdf_export.dart' show cutDashMm;
 import 'theme.dart';
@@ -90,6 +91,7 @@ class BoardPainter extends CustomPainter {
     required this.frame,
     required this.area,
     this.image,
+    this.outline,
     this.guides,
     this.turning,
     this.showOutline = true,
@@ -101,6 +103,9 @@ class BoardPainter extends CustomPainter {
   /// Where the sheets may go, in the canvas's own coordinates.
   final Rect area;
   final ui.Image? image;
+
+  /// Where the drawing is, to show the cut lines around it.
+  final Outline? outline;
   final bool showOutline;
 
   /// Whether to mark the middle from top to bottom, and from side to side.
@@ -109,9 +114,24 @@ class BoardPainter extends CustomPainter {
   /// Whether to show the angle.
   final ValueGetter<bool>? turning;
 
+  CutBox? _cut;
+
   @override
   void paint(Canvas canvas, Size size) {
     final f = frame();
+    _cut = outline == null || f.artW == 0
+        ? null
+        : CutBox.around(
+            outline: outline!,
+            sheet: f.sheet,
+            cols: f.cols,
+            rows: f.rows,
+            artW: f.artW,
+            artH: f.artH,
+            dx: f.dx,
+            dy: f.dy,
+            angle: f.angle,
+          );
     final s = f.sheet;
     final k = f.scaleIn(area.size);
     final pageW = s.pageW * k, pageH = s.pageH * k;
@@ -212,8 +232,19 @@ class BoardPainter extends CustomPainter {
         _paintOutline(canvas, cell, center, f.angle, art, presence);
       }
     }
-    if (f.cols * f.rows > 1.01 && s.marginMm * k > 1.5) {
-      _paintCutLines(canvas, cell, cutDashMm * k, presence);
+    final piece = _cut?.piece(col, row, f.cols, f.rows, s);
+    if (piece != null) {
+      _paintCutLines(
+        canvas,
+        Rect.fromLTRB(
+          cell.left + piece.left * k,
+          cell.top + piece.top * k,
+          cell.left + piece.right * k,
+          cell.top + piece.bottom * k,
+        ),
+        cutDashMm * k,
+        presence,
+      );
     }
     _paintLabel(canvas, page, cell, col, row, presence, f);
   }
@@ -244,8 +275,8 @@ class BoardPainter extends CustomPainter {
     canvas.restore();
   }
 
-  /// The dashes that will be printed where the white border ends.
-  void _paintCutLines(Canvas canvas, Rect cell, double dash, double presence) {
+  /// The dashes that will be printed around the drawing.
+  void _paintCutLines(Canvas canvas, Rect piece, double dash, double presence) {
     final length = math.max(4.0, dash);
     final ends = <Offset>[];
     void line(Offset from, Offset to) {
@@ -258,7 +289,7 @@ class BoardPainter extends CustomPainter {
       }
     }
 
-    final edge = cell.inflate(0.5);
+    final edge = piece.inflate(0.5);
     line(edge.topLeft, edge.topRight);
     line(edge.bottomLeft, edge.bottomRight);
     line(edge.topLeft, edge.bottomLeft);
@@ -268,7 +299,7 @@ class BoardPainter extends CustomPainter {
       ends,
       Paint()
         ..strokeWidth = 1
-        ..color = const Color(0xFF85858C).withValues(alpha: presence),
+        ..color = const Color(0xFF6E6E76).withValues(alpha: presence),
     );
   }
 

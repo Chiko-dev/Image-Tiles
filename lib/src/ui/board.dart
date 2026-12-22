@@ -76,6 +76,7 @@ class Board extends ChangeNotifier {
     artLeft: (cols * _sheet.cellW - _artW) / 2 + _dx,
     artTop: (rows * _sheet.cellH - artH) / 2 + _dy,
     angle: _angle % 360,
+    outline: _art?.outline,
   );
 
   void setArt(Artwork art) {
