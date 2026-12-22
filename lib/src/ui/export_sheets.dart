@@ -48,6 +48,7 @@ class ExportPanel extends StatefulWidget {
     required this.heading,
     required this.size,
     required this.artName,
+    required this.stencil,
     required this.sharpened,
     required this.exactPng,
     required this.format,
@@ -58,6 +59,7 @@ class ExportPanel extends StatefulWidget {
   final String heading;
   final String size;
   final String artName;
+  final bool stencil;
   final bool sharpened;
 
   /// Whether PNG sheets can hold the art's own pixels.
@@ -147,6 +149,7 @@ class _ExportPanelState extends State<ExportPanel> {
           const SizedBox(height: 6),
           Text(
             'Prints at ${widget.size}, '
+            '${widget.stencil ? 'as a stencil, ' : ''}'
             '${widget.sharpened
                 ? 'sharpened'
                 : _format == ExportFormat.png && !widget.exactPng

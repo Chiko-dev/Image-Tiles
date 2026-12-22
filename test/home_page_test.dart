@@ -412,4 +412,48 @@ void main() {
     await drag(origin + side.grip, side.facing * -30, PointerDeviceKind.touch);
     expect(board.artW, width);
   });
+
+  testWidgets('the stencil switches on and off without moving the art', (
+    t,
+  ) async {
+    final home = await start(t);
+    final board = home.board;
+    board
+      ..fillStop(1)
+      ..resize(board.artW * 0.8)
+      ..startMove()
+      ..moveBy(9, 0);
+    await t.pumpAndSettle();
+    final original = board.art!;
+    final (before, x) = (board.artW, board.artDx);
+
+    Future<void> press() async {
+      await t.tap(find.text('Stencil'));
+      for (var i = 0; i < 40; i++) {
+        await t.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)),
+        );
+        await t.pump(const Duration(milliseconds: 100));
+      }
+    }
+
+    await press();
+    expect(board.showsStencil, isTrue);
+    expect(board.art, isNot(original));
+    expect(board.art!.pixelW, original.pixelW);
+    expect(board.artW, closeTo(before, 1e-6));
+    expect(board.artDx, closeTo(x, 1e-6));
+
+    await press();
+    expect(board.showsStencil, isFalse);
+    expect(board.art, original);
+    expect(board.artW, closeTo(before, 1e-6));
+    expect(board.artDx, closeTo(x, 1e-6));
+
+    // A new picture starts as itself.
+    await press();
+    await t.runAsync(() => home.open(fixture('art.webp'), 'b.webp'));
+    await t.pumpAndSettle();
+    expect(board.showsStencil, isFalse);
+  });
 }

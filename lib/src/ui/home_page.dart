@@ -131,6 +131,14 @@ class HomePageState extends State<HomePage> {
     setState(() => _teaching = false);
   }
 
+  Future<void> _toggleStencil() => _attempt(() async {
+    final on = !board.showsStencil;
+    await _whileBusy(
+      on ? 'Making the stencil' : 'Back to the original',
+      () => board.setStencil(on),
+    );
+  });
+
   void _compare(bool dragging) {
     _compareEnd?.cancel();
     if (dragging) {
@@ -158,7 +166,8 @@ class HomePageState extends State<HomePage> {
     final sharpen = board.canSharpen ? board.sharpen : 0.0;
     final base =
         '${_baseName(art.name)} - ${layout.cols}x${layout.rows} '
-        '${layout.sheet.paper.name}${sharpen > 0 ? ' sharpened' : ''}';
+        '${layout.sheet.paper.name}${board.showsStencil ? ' stencil' : ''}'
+        '${sharpen > 0 ? ' sharpened' : ''}';
     var format = ExportFormat.values.firstWhere(
       (f) => f.name == _prefs.getString('format'),
       orElse: () => ExportFormat.pdf,
@@ -192,6 +201,7 @@ class HomePageState extends State<HomePage> {
             inches: _inches,
           ),
           artName: _baseName(art.name),
+          stencil: board.showsStencil,
           sharpened: sharpen > 0,
           exactPng: keepsPixels(layout),
           format: format,
@@ -358,7 +368,7 @@ class HomePageState extends State<HomePage> {
       title: Text('${board.ppi.round()} pixels per inch'),
       content: const Text(
         'Your art is never compressed, and every original pixel goes to the '
-        'printer as it is unless you turn on Sharpen.\n\n'
+        'printer as it is unless you turn on Sharpen or Stencil.\n\n'
         'Printing bigger spreads those pixels over more paper. From 200 up '
         'looks sharp close by, 100 to 200 is fine for stencils, and below '
         '100 lines start to look soft.\n\n'
@@ -521,14 +531,66 @@ class HomePageState extends State<HomePage> {
             ),
           ),
           const SizedBox(width: 8),
-          _corner('Open an image', Icons.add_photo_alternate_outlined, _choose),
+          Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              _stencilSwitch(),
+              const SizedBox(height: 8),
+              _corner(
+                'Open an image',
+                Icons.add_photo_alternate_outlined,
+                _choose,
+              ),
+            ],
+          ),
         ],
       ),
     ),
   );
 
+  double get _cornerWidth => MediaQuery.sizeOf(context).width < 430 ? 52 : 64;
+
+  Widget _stencilSwitch() {
+    final on = board.showsStencil;
+    final color = board.art == null
+        ? Tint.muted
+        : on
+        ? Tint.onAccent
+        : Tint.accent;
+    return Semantics(
+      toggled: on,
+      child: TextButton(
+        onPressed: board.art == null ? null : _toggleStencil,
+        style: TextButton.styleFrom(
+          backgroundColor: on ? Tint.accent : Tint.panel,
+          fixedSize: Size(_cornerWidth, 64),
+          minimumSize: Size.zero,
+          padding: EdgeInsets.zero,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(18),
+          ),
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.draw_outlined, size: 24, color: color),
+            const SizedBox(height: 3),
+            Text(
+              'Stencil',
+              textScaler: TextScaler.noScaling,
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+                color: color,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _corner(String label, IconData icon, VoidCallback onPressed) {
-    final side = MediaQuery.sizeOf(context).width < 430 ? 52.0 : 64.0;
     return IconButton.filled(
       onPressed: onPressed,
       tooltip: label,
@@ -536,7 +598,7 @@ class HomePageState extends State<HomePage> {
       style: IconButton.styleFrom(
         backgroundColor: Tint.panel,
         foregroundColor: Tint.accent,
-        minimumSize: Size(side, 64),
+        minimumSize: Size(_cornerWidth, 64),
         padding: EdgeInsets.zero,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
       ),

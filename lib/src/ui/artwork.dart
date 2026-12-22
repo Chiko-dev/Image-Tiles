@@ -103,6 +103,12 @@ class Artwork {
     return platform.makePngs(layout, null, pixels, redraw ? sharpen : 0);
   }
 
+  /// The same picture as a stencil, pixel for pixel.
+  Future<Artwork> toStencil() async => open(
+    await platform.makeStencil(await _decode(_tooLargeForStencil)),
+    name,
+  );
+
   bool _redraws(TileLayout layout, double sharpen) =>
       sharpen > 0 && sharpenFactor(pixelW, pixelH, layout.artW) != null;
 
@@ -208,6 +214,9 @@ class Artwork {
 
   static const _tooLargeToSharpen =
       'This image is too large to sharpen on this device. Slide Sharpen to Off to export the original.';
+
+  static const _tooLargeForStencil =
+      'This image is too large to turn into a stencil on this device.';
 
   static const _tooLargeForPng =
       'This image is too large to cut into PNG images on this device. Choose PDF instead.';

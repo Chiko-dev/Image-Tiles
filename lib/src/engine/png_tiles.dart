@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'layout.dart';
 import 'outline.dart';
 import 'pdf_export.dart';
+import 'png_file.dart';
 import 'png_split.dart';
 import 'sharpen.dart';
 import 'source_image.dart';
@@ -273,7 +274,18 @@ class _Cutter {
           }
         }
         for (final page in pages) {
-          out.add(_file(page.width, pageH, await page.close()));
+          out.add(
+            pngFile(
+              width: page.width,
+              height: pageH,
+              depth: art.depth,
+              channels: art.channels,
+              data: await page.close(),
+              profile: art.profile,
+              // So that "actual size" is right when printing.
+              pixelsPerMetre: (perMm * 1000).round(),
+            ),
+          );
         }
       }
       // Reads to the end, which is where a damaged file is noticed.
@@ -301,42 +313,6 @@ class _Cutter {
       right: place(p.right, s.cellW, w),
       bottom: place(p.bottom, s.cellH, h),
     );
-  }
-
-  Uint8List _file(int width, int height, Uint8List data) {
-    final out = BytesBuilder(copy: false)
-      ..add(Uint8List.fromList(const [0x89, 0x50, 0x4E, 0x47, 13, 10, 26, 10]));
-    void chunk(String name, Uint8List body) {
-      final head = Uint8List(8)..setRange(4, 8, name.codeUnits);
-      ByteData.sublistView(head).setUint32(0, body.length);
-      final crc = _crc(body, _crc(Uint8List.sublistView(head, 4)));
-      final tail = Uint8List(4);
-      ByteData.sublistView(tail).setUint32(0, crc ^ 0xFFFFFFFF);
-      out
-        ..add(head)
-        ..add(body)
-        ..add(tail);
-    }
-
-    final header = Uint8List(13);
-    ByteData.sublistView(header)
-      ..setUint32(0, width)
-      ..setUint32(4, height)
-      ..setUint8(8, art.depth)
-      ..setUint8(9, art.channels == 1 ? 0 : 2);
-    chunk('IHDR', header);
-    if (art.profile != null) chunk('iCCP', art.profile!);
-    // Pixels per metre, so that "actual size" is right when printing.
-    final perMetre = (perMm * 1000).round();
-    final size = Uint8List(9);
-    ByteData.sublistView(size)
-      ..setUint32(0, perMetre)
-      ..setUint32(4, perMetre)
-      ..setUint8(8, 1);
-    chunk('pHYs', size);
-    chunk('IDAT', data);
-    chunk('IEND', Uint8List(0));
-    return out.takeBytes();
   }
 }
 
@@ -584,25 +560,3 @@ int _sample(Uint8List row, int x, int bits) {
 
 int _onWhite(int v, int alpha, int top) =>
     alpha == top ? v : (v * alpha + top * (top - alpha) + top ~/ 2) ~/ top;
-
-final _crcTable = () {
-  final table = Uint32List(256);
-  for (var i = 0; i < 256; i++) {
-    var c = i;
-    for (var k = 0; k < 8; k++) {
-      c = c.isOdd ? 0xEDB88320 ^ (c >>> 1) : c >>> 1;
-    }
-    table[i] = c;
-  }
-  return table;
-}();
-
-/// Running CRC-32, before its final inversion.
-int _crc(Uint8List data, [int crc = 0xFFFFFFFF]) {
-  final table = _crcTable;
-  var c = crc;
-  for (var i = 0; i < data.length; i++) {
-    c = table[(c ^ data[i]) & 0xFF] ^ (c >>> 8);
-  }
-  return c;
-}

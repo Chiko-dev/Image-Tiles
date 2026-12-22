@@ -12,7 +12,8 @@ class Board extends ChangeNotifier {
   Board(this._sheet);
 
   Sheet _sheet;
-  Artwork? _art;
+  Artwork? _original, _stencil;
+  bool _showsStencil = false;
   GridPlan? _plan;
   double _artW = 0;
 
@@ -31,7 +32,12 @@ class Board extends ChangeNotifier {
   double _pullY = 0;
 
   Sheet get sheet => _sheet;
+
+  /// What is on the sheets: the opened picture, or its stencil.
   Artwork? get art => _art;
+  Artwork? get _art => _showsStencil ? _stencil : _original;
+
+  bool get showsStencil => _showsStencil;
   GridPlan? get plan => _plan;
   double get artW => _artW;
   double get artH => _art == null ? 0 : _artW / _art!.aspect;
@@ -93,8 +99,10 @@ class Board extends ChangeNotifier {
   );
 
   void setArt(Artwork art) {
-    final old = _art;
-    _art = art;
+    final old = [_original, _stencil];
+    _original = art;
+    _stencil = null;
+    _showsStencil = false;
     _angle = 0;
     final b = _drawing(1);
     _sheet = _sheet.copyWith(landscape: b.right - b.left > b.bottom - b.top);
@@ -102,7 +110,32 @@ class Board extends ChangeNotifier {
     _artW = _plan!.stops.first.artW / _boxPerW;
     _dx = _dy = 0;
     notifyListeners();
-    old?.dispose();
+    for (final o in old) {
+      o?.dispose();
+    }
+  }
+
+  /// Switches between the opened picture and its stencil. The printed size and
+  /// the angle stay as they are.
+  Future<void> setStencil(bool on) async {
+    final original = _original;
+    if (original == null || on == _showsStencil) return;
+    if (on && _stencil == null) {
+      final made = await original.toStencil();
+      if (original != _original) return made.dispose();
+      _stencil = made;
+    }
+    final (x, y) = (artDx, artDy);
+    final (middleX, middleY) = (_dx == 0, _dy == 0);
+    _showsStencil = on;
+    _plan = _newPlan();
+    _artW = _plan!.snapW(boxW) / _boxPerW;
+    // The picture stays in place, unless its drawing was in the middle.
+    final b = _drawing(_artW);
+    _dx = middleX ? 0 : x + (b.left + b.right) / 2;
+    _dy = middleY ? 0 : y + (b.top + b.bottom) / 2;
+    _clampOffset();
+    notifyListeners();
   }
 
   void setSheet(Sheet sheet) {
@@ -255,7 +288,8 @@ class Board extends ChangeNotifier {
 
   @override
   void dispose() {
-    _art?.dispose();
+    _original?.dispose();
+    _stencil?.dispose();
     super.dispose();
   }
 }
