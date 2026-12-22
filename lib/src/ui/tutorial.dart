@@ -134,7 +134,7 @@ class _TutorialState extends State<Tutorial>
                 const Text(
                   'Move two fingers apart to make your art bigger. New sheets '
                   'appear by themselves. Pinch back in for fewer sheets, or '
-                  'drag with one finger to move the art.'
+                  'drag with one finger to move the art. Drag a corner to turn it.'
                   '${kIsWeb ? ' With a mouse, scroll to resize and drag to move.' : ''}',
                   textAlign: TextAlign.center,
                   style: TextStyle(

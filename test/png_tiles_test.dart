@@ -15,7 +15,8 @@ Future<Uint8List> join(
   int artW,
   int artH,
 ) async {
-  final perMm = artW / l.artW;
+  final (boxW, boxH) = l.boxSize;
+  final perMm = artW / boxW;
   final margin = (l.sheet.marginMm * perMm).round();
   final pages = <DecodedPixels>[
     for (final s in sheets) await platform.decodeFull(s),
@@ -42,8 +43,14 @@ Future<Uint8List> join(
     }
     top += cellH;
   }
-  final x = (l.artLeft * perMm).round().clamp(0, width - artW);
-  final y = (l.artTop * perMm).round().clamp(0, height - artH);
+  final x = ((l.artLeft + (l.artW - boxW) / 2) * perMm).round().clamp(
+    0,
+    width - artW,
+  );
+  final y = ((l.artTop + (l.artH - boxH) / 2) * perMm).round().clamp(
+    0,
+    height - artH,
+  );
   final art = Uint8List(artW * artH * 4);
   for (var i = 0; i < artH; i++) {
     final from = ((y + i) * width + x) * 4;
@@ -98,6 +105,56 @@ void main() {
       expect(worst, lessThanOrEqualTo(name == 'noise_rgba.png' ? 1 : 0));
       art.dispose();
     });
+  }
+
+  for (final quarters in [1, 2, 3]) {
+    for (final name in ['noise_rgba.png', 'sideways.jpg']) {
+      test('$name turned ${quarters * 90} degrees keeps every pixel', () async {
+        final bytes = File('test/fixtures/$name').readAsBytesSync();
+        final art = await Artwork.open(bytes, name);
+        const sheet = Sheet();
+        final artW = art.aspect > 1 ? 300.0 : 300.0 * art.aspect;
+        final artH = artW / art.aspect;
+        final layout = TileLayout(
+          sheet: sheet,
+          cols: 2,
+          rows: 2,
+          artW: artW,
+          artH: artH,
+          artLeft: (2 * sheet.cellW - artW) / 2,
+          artTop: (2 * sheet.cellH - artH) / 2,
+          angle: quarters * 90,
+        );
+        final original = await platform.decodeFull(bytes);
+        final w = original.width, h = original.height;
+        final (outW, outH) = quarters.isOdd ? (h, w) : (w, h);
+        final joined = await join(
+          await art.exportPngs(layout),
+          layout,
+          outW,
+          outH,
+        );
+        var worst = 0;
+        for (var y = 0; y < h; y++) {
+          for (var x = 0; x < w; x++) {
+            final (tx, ty) = switch (quarters) {
+              1 => (h - 1 - y, x),
+              2 => (w - 1 - x, h - 1 - y),
+              _ => (y, w - 1 - x),
+            };
+            final from = (y * w + x) * 4, to = (ty * outW + tx) * 4;
+            final a = original.rgba[from + 3];
+            for (var c = 0; c < 3; c++) {
+              final v = (original.rgba[from + c] * a + 255 * (255 - a)) / 255;
+              final d = (joined[to + c] - v.round()).abs();
+              if (d > worst) worst = d;
+            }
+          }
+        }
+        expect(worst, lessThanOrEqualTo(name == 'noise_rgba.png' ? 1 : 0));
+        art.dispose();
+      });
+    }
   }
 
   test('each file knows its size on paper', () async {

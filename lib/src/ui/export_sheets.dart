@@ -49,6 +49,7 @@ class ExportPanel extends StatefulWidget {
     required this.size,
     required this.artName,
     required this.sharpened,
+    required this.exactPng,
     required this.format,
     required this.files,
     required this.make,
@@ -58,6 +59,9 @@ class ExportPanel extends StatefulWidget {
   final String size;
   final String artName;
   final bool sharpened;
+
+  /// Whether PNG sheets can hold the art's own pixels.
+  final bool exactPng;
 
   /// The format to start with, and its finished [files].
   final ExportFormat format;
@@ -143,7 +147,11 @@ class _ExportPanelState extends State<ExportPanel> {
           const SizedBox(height: 6),
           Text(
             'Prints at ${widget.size}, '
-            '${widget.sharpened ? 'sharpened' : 'in full original quality'}. '
+            '${widget.sharpened
+                ? 'sharpened'
+                : _format == ExportFormat.png && !widget.exactPng
+                ? 'turned to your angle'
+                : 'in full original quality'}. '
             'If your printer asks about size, choose 100% or Actual size, not Fit to page.',
             style: _note,
           ),
@@ -170,6 +178,14 @@ class _ExportPanelState extends State<ExportPanel> {
             selected: {_format},
             onSelectionChanged: (s) => _choose(s.single),
           ),
+          if (_format == ExportFormat.png && !widget.exactPng) ...[
+            const SizedBox(height: 10),
+            const Text(
+              'At this angle the PNG images have to be redrawn, which changes '
+              'their pixels slightly. One PDF keeps the originals.',
+              style: _note,
+            ),
+          ],
           if (_problem != null) ...[
             const SizedBox(height: 10),
             Text(_problem!, style: _note.copyWith(color: Tint.low)),

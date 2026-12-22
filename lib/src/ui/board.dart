@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/foundation.dart';
 
 import '../engine/layout.dart';
@@ -14,6 +16,10 @@ class Board extends ChangeNotifier {
   GridPlan? _plan;
   double _artW = 0;
 
+  // Clockwise degrees. It keeps counting past 360, so that the screen never
+  // spins back.
+  double _angle = 0;
+
   double _sharpen = 0;
 
   // Offset of the artwork's centre from the centre of the sheets.
@@ -28,9 +34,18 @@ class Board extends ChangeNotifier {
   Artwork? get art => _art;
   GridPlan? get plan => _plan;
   double get artW => _artW;
-  double get artH => _plan == null ? 0 : _artW / _plan!.aspect;
+  double get artH => _art == null ? 0 : _artW / _art!.aspect;
+  double get angle => _angle;
 
-  int get stopIndex => _plan?.stopIndexFor(_artW) ?? 0;
+  /// The turned art takes up this much room. Which sheets it needs depends on
+  /// this, not on its own width.
+  (double, double) get box => turnedSize(_artW, artH, _angle);
+  double get boxW => box.$1;
+
+  /// Box width for each millimetre of the art's own width.
+  double get _boxPerW => turnedSize(1, 1 / _art!.aspect, _angle).$1;
+
+  int get stopIndex => _plan?.stopIndexFor(boxW) ?? 0;
   int get cols => _plan?.stops[stopIndex].cols ?? 1;
   int get rows => _plan?.stops[stopIndex].rows ?? 1;
   int get count => cols * rows;
@@ -60,6 +75,7 @@ class Board extends ChangeNotifier {
     artH: artH,
     artLeft: (cols * _sheet.cellW - _artW) / 2 + _dx,
     artTop: (rows * _sheet.cellH - artH) / 2 + _dy,
+    angle: _angle % 360,
   );
 
   void setArt(Artwork art) {
@@ -68,6 +84,7 @@ class Board extends ChangeNotifier {
     _sheet = _sheet.copyWith(landscape: art.aspect > 1);
     _plan = GridPlan(_sheet, art.aspect);
     _artW = _plan!.stops.first.artW;
+    _angle = 0;
     _dx = _dy = 0;
     notifyListeners();
     old?.dispose();
@@ -77,10 +94,12 @@ class Board extends ChangeNotifier {
     final wasSingle = count == 1;
     _sheet = sheet;
     if (_art != null) {
-      _plan = GridPlan(sheet, _art!.aspect);
+      _plan = _newPlan();
       // On one sheet people expect the art to fit the new paper. On several,
       // the printed size is the decision they made, so that is what stays.
-      _artW = wasSingle ? _plan!.stops.first.artW : _plan!.snapW(_artW);
+      _artW = wasSingle
+          ? _plan!.stops.first.artW / _boxPerW
+          : _plan!.snapW(boxW) / _boxPerW;
       _clampOffset();
     }
     notifyListeners();
@@ -88,16 +107,81 @@ class Board extends ChangeNotifier {
 
   void resize(double width) {
     if (_plan == null) return;
-    _artW = _plan!.snapW(width);
+    _artW = _plan!.snapW(width * _boxPerW) / _boxPerW;
     _clampOffset();
     notifyListeners();
   }
 
+  /// The nearest width to [width] that fits on the sheets.
+  double clampW(double width) => _plan!.clampW(width * _boxPerW) / _boxPerW;
+
+  GridPlan _newPlan() {
+    final (w, h) = turnedSize(_art!.aspect, 1, _angle);
+    return GridPlan(_sheet, w / h);
+  }
+
+  bool fills(int index) =>
+      (boxW - _plan!.stops[index].artW).abs() < 1e-6 * boxW;
+
   void fillStop(int index) {
     if (_plan == null) return;
-    _artW = _plan!.stops[index].artW;
+    _artW = _plan!.stops[index].artW / _boxPerW;
     _clampOffset();
     notifyListeners();
+  }
+
+  double _turnFrom = 0, _turnW = 0;
+  bool _turnSingle = false, _turnFull = false;
+
+  void startTurn() {
+    if (_plan == null) return;
+    _turnFrom = _angle;
+    _turnW = _artW;
+    _turnSingle = count == 1;
+    _turnFull = _turnSingle && fills(0);
+  }
+
+  /// Turns the art by [degrees] from where [startTurn] found it. It catches on
+  /// every eighth of a turn.
+  ///
+  /// The art keeps its printed size and gets more sheets when it needs them.
+  /// On a single sheet it stays on that sheet instead.
+  void turnBy(double degrees) {
+    if (_plan == null) return;
+    final free = _turnFrom + degrees;
+    final eighth = (free / 45).roundToDouble() * 45;
+    _turnTo((free - eighth).abs() < 3 ? eighth : (free * 10).round() / 10);
+  }
+
+  void _turnTo(double angle) {
+    _angle = angle;
+    _plan = _newPlan();
+    final most = _turnSingle ? _plan!.stops.first.artW : _plan!.maxW;
+    _artW = math.min(_turnW, most / _boxPerW);
+    _clampOffset();
+    notifyListeners();
+  }
+
+  /// After a quarter turn on one sheet, the paper turns along with the art.
+  void endTurn() {
+    if (_plan == null || !_turnSingle || _angle % 90 != 0) return;
+    final (w, h) = box;
+    if ((w > h) != _sheet.landscape) {
+      _sheet = _sheet.copyWith(landscape: w > h);
+      _plan = _newPlan();
+    }
+    final most = _plan!.stops.first.artW / _boxPerW;
+    _artW = _turnFull ? most : math.min(_turnW, most);
+    _clampOffset();
+    notifyListeners();
+  }
+
+  /// Goes on to the next upright or sideways position.
+  void quarterTurn() {
+    if (_plan == null) return;
+    startTurn();
+    _turnTo(((_angle + 0.01) / 90).floorToDouble() * 90 + 90);
+    endTurn();
   }
 
   /// Slides the art within its sheets. It can never leave them, so no part of
@@ -131,8 +215,10 @@ class Board extends ChangeNotifier {
     _dy = _dy.clamp(-roomY, roomY);
   }
 
-  (double, double) get _rooms =>
-      (_room(cols * _sheet.cellW - _artW), _room(rows * _sheet.cellH - artH));
+  (double, double) get _rooms {
+    final (w, h) = box;
+    return (_room(cols * _sheet.cellW - w), _room(rows * _sheet.cellH - h));
+  }
 
   static double _room(double slack) => slack > 0 ? slack / 2 : 0;
 

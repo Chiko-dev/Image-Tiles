@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:flutter/gestures.dart';
@@ -296,5 +297,57 @@ void main() {
     await drag(const Offset(-30, 0));
     expect(board.dx, 0);
     expect(board.centeredX, isTrue);
+  });
+
+  testWidgets('a corner turns the art and a pinch never does', (t) async {
+    final home = await start(t);
+    final board = home.board;
+    await t.pumpAndSettle();
+    final view = t.state<BoardViewState>(find.byType(BoardView));
+    Offset corner() => t.getTopLeft(find.byType(BoardView)) + view.corners[1];
+    Offset center() => t.getTopLeft(find.byType(BoardView)) + view.artCenter;
+
+    Future<void> turn(double degrees) async {
+      final middle = center(), from = corner() - middle;
+      final finger = await t.startGesture(middle + from);
+      for (var i = 1; i <= 30; i++) {
+        final a = degrees * i / 30 * math.pi / 180;
+        await finger.moveTo(
+          middle +
+              Offset(
+                from.dx * math.cos(a) - from.dy * math.sin(a),
+                from.dx * math.sin(a) + from.dy * math.cos(a),
+              ),
+        );
+        await t.pump(const Duration(milliseconds: 16));
+      }
+      await finger.up();
+      await t.pumpAndSettle();
+    }
+
+    await turn(20);
+    expect(board.angle, closeTo(20, 1.5));
+    expect(board.count, 1, reason: 'one sheet stays one sheet');
+    final size = board.artW;
+    await pinch(t, diagonal, 130, 60);
+    await pinch(t, diagonal, 60, 140);
+    await t.pumpAndSettle();
+    expect(board.angle, closeTo(20, 1.5));
+    expect(board.artW, isNot(closeTo(size, 1)));
+
+    await turn(-19);
+    expect(board.angle, 0, reason: 'it catches on upright');
+
+    // A tap makes a quarter turn. On several sheets the size stays.
+    board.fillStop(board.plan!.stopIndexForCount(4));
+    await t.pumpAndSettle();
+    final wide = board.artW;
+    await t.tapAt(corner());
+    await t.pumpAndSettle();
+    expect(board.angle, 90);
+    expect(board.artW, closeTo(wide, 1e-6));
+    final (w, h) = board.box;
+    expect(w, lessThanOrEqualTo(board.cols * board.sheet.cellW + 1e-6));
+    expect(h, lessThanOrEqualTo(board.rows * board.sheet.cellH + 1e-6));
   });
 }

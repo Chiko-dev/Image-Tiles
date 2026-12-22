@@ -5,7 +5,15 @@ import 'package:material_ui/material_ui.dart';
 
 import '../engine/layout.dart';
 import '../engine/paper.dart';
+import '../engine/pdf_export.dart' show cutDashMm;
 import 'theme.dart';
+
+/// "15°", or "-15°" for a turn to the left.
+String formatAngle(double degrees) {
+  final d = ((degrees + 180) % 360 - 180);
+  final text = d.toStringAsFixed(d == d.roundToDouble() ? 0 : 1);
+  return '${text == '-180' ? '180' : text.replaceFirst(RegExp(r'^-0(\.0)?$'), '0')}°';
+}
 
 /// One moment of the board. Columns and rows are fractional while sheets are
 /// arriving or leaving, which is what makes the zoom out smooth.
@@ -18,6 +26,7 @@ class BoardFrame {
     this.artH = 0,
     this.dx = 0,
     this.dy = 0,
+    this.angle = 0,
   });
 
   final Sheet sheet;
@@ -27,6 +36,9 @@ class BoardFrame {
   final double artH;
   final double dx;
   final double dy;
+
+  /// Clockwise degrees.
+  final double angle;
 
   static const gap = 6.0;
 
@@ -38,6 +50,39 @@ class BoardFrame {
       (area.height - gap * (rows - 1)) / (rows * sheet.pageH),
     ),
   );
+
+  Offset artCenter(Rect area) => _onScreen(Offset(dx, dy), area);
+
+  /// The art's corners on screen, clockwise from its own top left.
+  List<Offset> corners(Rect area) {
+    final (c, s) = turn(angle);
+    return [
+      for (final (x, y) in [
+        (-artW / 2, -artH / 2),
+        (artW / 2, -artH / 2),
+        (artW / 2, artH / 2),
+        (-artW / 2, artH / 2),
+      ])
+        _onScreen(Offset(dx + x * c - y * s, dy + x * s + y * c), area),
+    ];
+  }
+
+  /// Turns millimetres from the middle of the poster into a place on screen.
+  /// Sheets are drawn apart, so this depends on the sheet it falls on.
+  Offset _onScreen(Offset mm, Rect area) {
+    final k = scaleIn(area.size);
+    double place(double at, double count, double cell, double page) {
+      final i = (at / cell + count / 2).floor().clamp(0, count.ceil() - 1);
+      return (i - (count - 1) / 2) * (page * k + gap) +
+          (at - (i + 0.5 - count / 2) * cell) * k;
+    }
+
+    return area.center +
+        Offset(
+          place(mm.dx, cols, sheet.cellW, sheet.pageW),
+          place(mm.dy, rows, sheet.cellH, sheet.pageH),
+        );
+  }
 }
 
 class BoardPainter extends CustomPainter {
@@ -46,6 +91,7 @@ class BoardPainter extends CustomPainter {
     required this.area,
     this.image,
     this.guides,
+    this.turning,
     this.showOutline = true,
     super.repaint,
   });
@@ -59,6 +105,9 @@ class BoardPainter extends CustomPainter {
 
   /// Whether to mark the middle from top to bottom, and from side to side.
   final ValueGetter<(bool, bool)>? guides;
+
+  /// Whether to show the angle.
+  final ValueGetter<bool>? turning;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -85,6 +134,12 @@ class BoardPainter extends CustomPainter {
         );
         _paintSheet(canvas, f, page, col, row, k, presence);
       }
+    }
+    if (showOutline && image != null && f.artW > 0) {
+      for (final corner in f.corners(area)) {
+        _paintHandle(canvas, corner);
+      }
+      if (turning?.call() ?? false) _paintAngle(canvas, f);
     }
     final (upright, level) = guides?.call() ?? (false, false);
     final board = Rect.fromCenter(
@@ -120,8 +175,9 @@ class BoardPainter extends CustomPainter {
       cell.left + (f.cols / 2 - col) * s.cellW * k,
       cell.top + (f.rows / 2 - row) * s.cellH * k,
     );
+    final center = origin + Offset(f.dx, f.dy) * k;
     final art = Rect.fromCenter(
-      center: origin + Offset(f.dx, f.dy) * k,
+      center: Offset.zero,
       width: f.artW * k,
       height: f.artH * k,
     );
@@ -137,6 +193,7 @@ class BoardPainter extends CustomPainter {
     } else {
       canvas.save();
       canvas.clipRect(cell);
+      _turnAround(canvas, center, f.angle);
       canvas.drawImageRect(
         picture,
         Rect.fromLTWH(
@@ -151,41 +208,135 @@ class BoardPainter extends CustomPainter {
           ..color = Colors.black.withValues(alpha: presence),
       );
       canvas.restore();
-      if (showOutline) _paintOutline(canvas, page, cell, art, presence);
+      if (showOutline) {
+        _paintOutline(canvas, cell, center, f.angle, art, presence);
+      }
+    }
+    if (f.cols * f.rows > 1.01 && s.marginMm * k > 1.5) {
+      _paintCutLines(canvas, cell, cutDashMm * k, presence);
     }
     _paintLabel(canvas, page, cell, col, row, presence, f);
   }
 
+  static void _turnAround(Canvas canvas, Offset center, double degrees) =>
+      canvas
+        ..translate(center.dx, center.dy)
+        ..rotate(degrees * math.pi / 180);
+
   void _paintOutline(
     Canvas canvas,
-    Rect page,
     Rect cell,
+    Offset center,
+    double angle,
     Rect art,
     double presence,
   ) {
-    final line = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.2
-      ..color = Tint.accent.withValues(alpha: 0.8 * presence);
     canvas.save();
     canvas.clipRect(cell.inflate(1));
-    canvas.drawRect(art, line);
+    _turnAround(canvas, center, angle);
+    canvas.drawRect(
+      art,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.2
+        ..color = Tint.accent.withValues(alpha: 0.8 * presence),
+    );
     canvas.restore();
-    for (final corner in [
-      art.topLeft,
-      art.topRight,
-      art.bottomLeft,
-      art.bottomRight,
-    ]) {
-      if (!cell.inflate(1.5).contains(corner)) continue;
-      canvas
-        ..drawCircle(
-          corner,
-          4.5,
-          Paint()..color = Colors.white.withValues(alpha: presence),
-        )
-        ..drawCircle(corner, 4.5, line);
+  }
+
+  /// The dashes that will be printed where the white border ends.
+  void _paintCutLines(Canvas canvas, Rect cell, double dash, double presence) {
+    final length = math.max(4.0, dash);
+    final ends = <Offset>[];
+    void line(Offset from, Offset to) {
+      final total = (to - from).distance;
+      final step = (to - from) / total;
+      for (var at = 0.0; at < total; at += 2 * length) {
+        ends
+          ..add(from + step * at)
+          ..add(from + step * math.min(at + length, total));
+      }
     }
+
+    final edge = cell.inflate(0.5);
+    line(edge.topLeft, edge.topRight);
+    line(edge.bottomLeft, edge.bottomRight);
+    line(edge.topLeft, edge.bottomLeft);
+    line(edge.topRight, edge.bottomRight);
+    canvas.drawPoints(
+      ui.PointMode.lines,
+      ends,
+      Paint()
+        ..strokeWidth = 1
+        ..color = const Color(0xFF85858C).withValues(alpha: presence),
+    );
+  }
+
+  /// A corner to turn the art by.
+  void _paintHandle(Canvas canvas, Offset at) {
+    canvas
+      ..drawCircle(at, 11, Paint()..color = Colors.white)
+      ..drawCircle(
+        at,
+        11,
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.5
+          ..color = Tint.accent,
+      );
+    // Three quarters of a circle that ends in an arrow.
+    final arrow = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.8
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round
+      ..color = const Color(0xFFD63A17);
+    const r = 5.0;
+    canvas
+      ..drawArc(
+        Rect.fromCircle(center: at, radius: r),
+        math.pi * 0.5,
+        math.pi * 1.5,
+        false,
+        arrow,
+      )
+      ..drawPath(
+        Path()
+          ..moveTo(at.dx + r - 2.8, at.dy - 2.2)
+          ..lineTo(at.dx + r, at.dy + 0.8)
+          ..lineTo(at.dx + r + 2.8, at.dy - 2.2),
+        arrow,
+      );
+  }
+
+  void _paintAngle(Canvas canvas, BoardFrame f) {
+    final at = f.artCenter(area);
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(
+        Rect.fromCenter(center: at, width: 92, height: 44),
+        const Radius.circular(22),
+      ),
+      Paint()..color = Tint.panel,
+    );
+    _paintText(
+      canvas,
+      at,
+      formatAngle(f.angle),
+      const TextStyle(
+        fontSize: 18,
+        fontWeight: FontWeight.w700,
+        color: Tint.text,
+      ),
+    );
+  }
+
+  static void _paintText(Canvas canvas, Offset at, String s, TextStyle style) {
+    final text = TextPainter(
+      text: TextSpan(text: s, style: style),
+      textDirection: TextDirection.ltr,
+    )..layout();
+    text.paint(canvas, at - text.size.center(Offset.zero));
+    text.dispose();
   }
 
   void _paintLabel(

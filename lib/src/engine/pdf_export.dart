@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'layout.dart';
+import 'paper.dart';
 import 'png_split.dart';
 import 'sharpen.dart';
 import 'source_image.dart';
@@ -297,7 +298,8 @@ String _hex(List<int> bytes) =>
 
 const _ptPerMm = 72 / 25.4;
 
-String _pt(double mm) => (mm * _ptPerMm).toStringAsFixed(5);
+// Adding zero turns -0 into 0.
+String _pt(double mm) => (mm * _ptPerMm + 0.0).toStringAsFixed(5);
 
 void _addPages(_PdfFile pdf, TileLayout l, int image, int orientation) {
   final s = l.sheet;
@@ -309,7 +311,9 @@ void _addPages(_PdfFile pdf, TileLayout l, int image, int orientation) {
   for (var row = 0; row < l.rows; row++) {
     for (var col = 0; col < l.cols; col++) {
       final (left, top) = l.artOnPage(col, row);
-      final bottom = s.pageH - top - l.artH;
+      final (c, sn) = turn(l.angle);
+      final x = left + l.artW / 2;
+      final y = s.pageH - top - l.artH / 2;
       final content = StringBuffer()
         ..writeln('q')
         ..writeln(
@@ -317,10 +321,14 @@ void _addPages(_PdfFile pdf, TileLayout l, int image, int orientation) {
           '${_pt(s.cellW)} ${_pt(s.cellH)} re W n',
         )
         ..writeln(
-          '${_pt(l.artW)} 0 0 ${_pt(l.artH)} ${_pt(left)} ${_pt(bottom)} cm',
+          '${_pt(l.artW * c)} ${_pt(-l.artW * sn)} '
+          '${_pt(l.artH * sn)} ${_pt(l.artH * c)} '
+          '${_pt(x - (l.artW * c + l.artH * sn) / 2)} '
+          '${_pt(y + (l.artW * sn - l.artH * c) / 2)} cm',
         )
         ..writeln('${_orient(orientation)} cm /Art Do')
         ..writeln('Q');
+      if (l.count > 1 && s.marginMm >= 1) _addCutLines(content, s);
       if (l.count > 1 && s.marginMm >= 4) _addMarks(content, l, col, row);
       final bytes = ascii.encode(content.toString());
       final stream = pdf.addStream('', [bytes]);
@@ -357,6 +365,24 @@ String _orient(int orientation) => switch (orientation) {
   8 => '0 1 -1 0 1 0',
   _ => '1 0 0 1 0 0',
 };
+
+/// Length of a cut line's dashes and of the gaps between them.
+const cutDashMm = 4.0;
+
+/// Dashes where the white border meets the artwork. They lie just inside the
+/// border, so they cover no art and fall away with it.
+void _addCutLines(StringBuffer out, Sheet s) {
+  const width = 0.3;
+  final m = s.marginMm - width / 2;
+  out
+    ..writeln('q 0.35 G ${_pt(width)} w')
+    ..writeln('[${_pt(cutDashMm)} ${_pt(cutDashMm)}] 0 d')
+    ..writeln(
+      '${_pt(m)} ${_pt(m)} ${_pt(s.pageW - 2 * m)} ${_pt(s.pageH - 2 * m)} '
+      're S',
+    )
+    ..writeln('Q');
+}
 
 /// Trim marks and a label, all inside the margin that gets cut away.
 void _addMarks(StringBuffer out, TileLayout l, int col, int row) {

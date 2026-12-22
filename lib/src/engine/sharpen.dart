@@ -1,6 +1,8 @@
 import 'dart:math' as math;
 import 'dart:typed_data';
 
+import 'layout.dart';
+
 /// Detail that looks crisp when a print is held in the hand.
 const sharpPpi = 300.0;
 
@@ -184,17 +186,174 @@ class Sharpener {
       final low = lo1 + (lo2 - lo1) * f;
       final high = hi1 + (hi2 - hi1) * f;
       var v = a[i] * w0 + b[i] * w1 + c[i] * w2 + d[i] * w3;
-      // Shading differs little between neighbours and stays untouched. Lines
-      // differ a lot and get the full effect.
-      var edge = (high - low - 16) / 64;
-      if (edge > 0) {
-        if (edge > 1) edge = 1;
-        final middle = (low + high) / 2;
-        v = middle + (v - middle) * (1 + extra * edge);
-      }
-      if (v < low) v = low;
-      if (v > high) v = high;
+      v = _firm(v, low, high, extra);
       out[offset + i] = (v + 0.5).toInt();
+    }
+  }
+}
+
+/// Moves [v] away from the middle of its surroundings, which run from [low] to
+/// [high].
+@pragma('vm:prefer-inline')
+@pragma('dart2js:prefer-inline')
+double _firm(double v, double low, double high, double extra) {
+  // Shading differs little between neighbours and stays untouched. Lines
+  // differ a lot and get the full effect.
+  var edge = (high - low - 16) / 64;
+  if (edge > 0) {
+    if (edge > 1) edge = 1;
+    final middle = (low + high) / 2;
+    v = middle + (v - middle) * (1 + extra * edge);
+  }
+  if (v < low) return low;
+  return v > high ? high : v;
+}
+
+/// Redraws a picture turned by any angle, on white paper.
+///
+/// A turned picture cannot keep its pixels, because they no longer line up
+/// with the new ones. So it is drawn with [factor] times as many, which keeps
+/// its detail, and with the same edge treatment as [Sharpener].
+class Turner {
+  Turner(
+    Uint8List rgba,
+    this.srcW,
+    this.srcH, {
+    required double angle,
+    required this.factor,
+    required double strength,
+  }) : channels = Sharpener._isGray(rgba) ? 1 : 3,
+       _extra = (1.2 * factor - 1).clamp(0, 9) * strength {
+    final (c, s) = turn(angle);
+    _cos = c;
+    _sin = s;
+    final (w, h) = turnedSize(srcW * factor, srcH * factor, angle);
+    width = math.max(1, w.round());
+    height = math.max(1, h.round());
+    _planeW = srcW + 2 * _rim;
+    _planeH = srcH + 2 * _rim;
+    _lay(rgba);
+  }
+
+  final int srcW;
+  final int srcH;
+  final double factor;
+  final int channels;
+  late final int width;
+  late final int height;
+
+  final double _extra;
+  late final double _cos, _sin;
+
+  /// White paper kept around the original, so that no sample falls outside.
+  static const _rim = 3;
+  late final int _planeW, _planeH;
+  late final Uint8List _plane, _low, _high;
+  final _wx = Float64List(4), _wy = Float64List(4);
+
+  void _lay(Uint8List rgba) {
+    final n = channels, stride = _planeW * n;
+    final plane = Uint8List(stride * _planeH)
+      ..fillRange(0, stride * _planeH, 255);
+    for (var y = 0, i = 0; y < srcH; y++) {
+      var o = (y + _rim) * stride + _rim * n;
+      for (var x = 0; x < srcW; x++, i += 4) {
+        final a = rgba[i + 3];
+        for (var c = 0; c < n; c++) {
+          plane[o++] = a == 255
+              ? rgba[i + c]
+              : (rgba[i + c] * a + 255 * (255 - a) + 127) ~/ 255;
+        }
+      }
+    }
+    // Darkest and lightest within one pixel, first sideways, then up and down.
+    Uint8List spread(bool lightest) {
+      Uint8List pass(Uint8List from, int step) {
+        final to = Uint8List.fromList(from);
+        for (var i = step; i < from.length - step; i++) {
+          var v = from[i];
+          final a = from[i - step], b = from[i + step];
+          if (lightest ? a > v : a < v) v = a;
+          if (lightest ? b > v : b < v) v = b;
+          to[i] = v;
+        }
+        return to;
+      }
+
+      return pass(pass(plane, n), stride);
+    }
+
+    _plane = plane;
+    _low = spread(false);
+    _high = spread(true);
+  }
+
+  static void _weights(double t, Float64List w) {
+    final t2 = t * t, t3 = t2 * t;
+    w[0] = (-t3 + 2 * t2 - t) / 2;
+    w[1] = (3 * t3 - 5 * t2 + 2) / 2;
+    w[2] = (-3 * t3 + 4 * t2 + t) / 2;
+    w[3] = (t3 - t2) / 2;
+  }
+
+  void writeRow(int y, Uint8List out) {
+    final n = channels, stride = _planeW * n;
+    final plane = _plane, lows = _low, highs = _high;
+    final wx = _wx, wy = _wy;
+    final stepX = _cos / factor, stepY = -_sin / factor;
+    final fromX = (0.5 - width / 2) / factor;
+    final fromY = (y + 0.5 - height / 2) / factor;
+    final startX = fromX * _cos + fromY * _sin + srcW / 2 - 0.5 + _rim;
+    final startY = -fromX * _sin + fromY * _cos + srcH / 2 - 0.5 + _rim;
+    for (var x = 0, o = 0; x < width; x++) {
+      final px = startX + x * stepX, py = startY + x * stepY;
+      if (px < 1 || py < 1 || px >= _planeW - 2 || py >= _planeH - 2) {
+        for (var c = 0; c < n; c++) {
+          out[o++] = 255;
+        }
+        continue;
+      }
+      final ix = px.toInt(), iy = py.toInt();
+      final fx = px - ix, fy = py - iy;
+      var ready = false;
+      for (var c = 0; c < n; c++) {
+        final i = iy * stride + ix * n + c;
+        final l0 = lows[i], l1 = lows[i + n];
+        final l2 = lows[i + stride], l3 = lows[i + stride + n];
+        final h0 = highs[i], h1 = highs[i + n];
+        final h2 = highs[i + stride], h3 = highs[i + stride + n];
+        // Most of a drawing is empty paper, which needs no work.
+        if (l0 == h0 &&
+            l0 == h3 &&
+            l0 == l3 &&
+            l0 == h1 &&
+            l0 == h2 &&
+            l0 == l1 &&
+            l0 == l2) {
+          out[o++] = l0;
+          continue;
+        }
+        if (!ready) {
+          _weights(fx, wx);
+          _weights(fy, wy);
+          ready = true;
+        }
+        var v = 0.0;
+        for (var r = 0; r < 4; r++) {
+          final at = i + (r - 1) * stride;
+          v +=
+              wy[r] *
+              (plane[at - n] * wx[0] +
+                  plane[at] * wx[1] +
+                  plane[at + n] * wx[2] +
+                  plane[at + 2 * n] * wx[3]);
+        }
+        final low =
+            (l0 + (l1 - l0) * fx) * (1 - fy) + (l2 + (l3 - l2) * fx) * fy;
+        final high =
+            (h0 + (h1 - h0) * fx) * (1 - fy) + (h2 + (h3 - h2) * fx) * fy;
+        out[o++] = (_firm(v, low, high, _extra) + 0.5).toInt();
+      }
     }
   }
 }

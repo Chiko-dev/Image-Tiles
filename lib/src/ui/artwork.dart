@@ -4,6 +4,7 @@ import 'dart:ui' as ui;
 
 import '../engine/layout.dart';
 import '../engine/pdf_export.dart';
+import '../engine/png_tiles.dart' show keepsPixels;
 import '../engine/sharpen.dart';
 import '../engine/source_image.dart';
 import '../platform/platform.dart' as platform;
@@ -75,14 +76,15 @@ class Artwork {
     return platform.makePdf(layout, null, pixels, redraw ? sharpen : 0);
   }
 
-  /// Makes one PNG per sheet, from A1 row by row, with the same promise.
+  /// Makes one PNG per sheet, from A1 row by row, with the same promise unless
+  /// the art is turned by something else than quarter turns.
   Future<List<Uint8List>> exportPngs(
     TileLayout layout, {
     double sharpen = 0,
   }) async {
     final redraw = _redraws(layout, sharpen);
     final source = _source;
-    if (source is PngSource && !redraw) {
+    if (source is PngSource && !redraw && keepsPixels(layout)) {
       return platform.makePngs(layout, source, null, 0);
     }
     final pixels = await _decode(

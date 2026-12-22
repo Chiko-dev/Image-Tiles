@@ -96,6 +96,21 @@ class GridPlan {
   }
 }
 
+/// Cosine and sine of an angle in degrees, exact for quarter turns.
+(double, double) turn(double degrees) => switch (degrees % 360) {
+  0 => (1, 0),
+  90 => (0, 1),
+  180 => (-1, 0),
+  270 => (0, -1),
+  final d => (math.cos(d * math.pi / 180), math.sin(d * math.pi / 180)),
+};
+
+/// The upright box around a [w] by [h] picture turned by [degrees].
+(double, double) turnedSize(double w, double h, double degrees) {
+  final (c, s) = turn(degrees);
+  return (w * c.abs() + h * s.abs(), w * s.abs() + h * c.abs());
+}
+
 /// A fully resolved poster: which sheets, and where the artwork sits on them.
 ///
 /// Poster coordinates are millimetres with the origin at the top left of the
@@ -109,6 +124,7 @@ class TileLayout {
     required this.artH,
     required this.artLeft,
     required this.artTop,
+    this.angle = 0,
   });
 
   final Sheet sheet;
@@ -116,8 +132,15 @@ class TileLayout {
   final int rows;
   final double artW;
   final double artH;
+
+  /// Where the artwork's top left corner is before it is turned.
   final double artLeft;
   final double artTop;
+
+  /// Clockwise turn around the artwork's centre, in degrees.
+  final double angle;
+
+  (double, double) get boxSize => turnedSize(artW, artH, angle);
 
   int get count => cols * rows;
 

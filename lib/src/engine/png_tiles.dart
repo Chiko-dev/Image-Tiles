@@ -13,7 +13,8 @@ import 'zlib.dart';
 ///
 /// The images use the artwork's own pixels: the paper is measured in them, and
 /// every cut falls between two of them. So nothing is resized, no pixel is
-/// lost or printed twice, and each file notes how large it is on paper.
+/// lost or printed twice, and each file notes how large it is on paper. Only an
+/// angle other than a quarter turn makes it redraw the art, see [Turner].
 ///
 /// Give a PNG [source] or [decoded] pixels. [sharpen] works as in [exportPdf].
 Future<List<Uint8List>> exportPngs({
@@ -22,23 +23,109 @@ Future<List<Uint8List>> exportPngs({
   DecodedPixels? decoded,
   double sharpen = 0,
 }) async {
-  final factor = sharpen > 0 && decoded != null
-      ? sharpenFactor(decoded.width, decoded.height, layout.artW)
-      : null;
-  final art = decoded == null
-      ? _fromPng(source!)
-      : factor == null
-      ? _fromPixels(decoded)
-      : _fromSharpener(
-          Sharpener(
-            decoded.rgba,
-            decoded.width,
-            decoded.height,
-            factor: factor,
-            strength: sharpen,
-          ),
-        );
-  return _Cutter(layout, art).run();
+  return _Cutter(
+    layout,
+    await _turnedArt(layout, source, decoded, sharpen),
+  ).run();
+}
+
+/// Whether [layout] keeps the artwork's own pixels when cut into PNGs. Quarter
+/// turns only move them. Any other angle has to redraw them.
+bool keepsPixels(TileLayout layout) => layout.angle % 90 == 0;
+
+Future<_Rows> _turnedArt(
+  TileLayout layout,
+  PngSource? source,
+  DecodedPixels? decoded,
+  double sharpen,
+) async {
+  final quarters = (layout.angle % 360) ~/ 90;
+  if (decoded == null) return _quarterTurns(_fromPng(source!), quarters);
+  final factor = sharpenFactor(decoded.width, decoded.height, layout.artW);
+  if (!keepsPixels(layout)) {
+    final t = Turner(
+      decoded.rgba,
+      decoded.width,
+      decoded.height,
+      angle: layout.angle,
+      factor: factor ?? 1,
+      strength: factor == null ? 0 : sharpen,
+    );
+    return _drawn(t.width, t.height, t.channels, t.writeRow);
+  }
+  if (factor == null || sharpen == 0) {
+    return _quarterTurns(_fromPixels(decoded), quarters);
+  }
+  final sideways = quarters.isOdd;
+  final s = Sharpener(
+    _turnBytes(decoded.rgba, decoded.width, decoded.height, 4, quarters),
+    sideways ? decoded.height : decoded.width,
+    sideways ? decoded.width : decoded.height,
+    factor: factor,
+    strength: sharpen,
+  );
+  return _drawn(
+    s.width,
+    s.height,
+    s.channels,
+    (y, row) => s.writeRow(y, row, 0),
+  );
+}
+
+Future<_Rows> _quarterTurns(_Rows art, int quarters) async {
+  if (quarters == 0) return art;
+  final stride = art.width * art.pixelBytes;
+  final all = Uint8List(stride * art.height);
+  var at = 0;
+  await for (final row in art.rows) {
+    all.setRange(at, at + stride, row);
+    at += stride;
+  }
+  final turned = _turnBytes(
+    all,
+    art.width,
+    art.height,
+    art.pixelBytes,
+    quarters,
+  );
+  final (w, h) = quarters.isOdd
+      ? (art.height, art.width)
+      : (art.width, art.height);
+  final line = w * art.pixelBytes;
+  return _Rows(
+    w,
+    h,
+    art.channels,
+    art.depth,
+    Stream.fromIterable([
+      for (var y = 0; y < h; y++)
+        Uint8List.sublistView(turned, y * line, (y + 1) * line),
+    ]),
+    art.profile,
+  );
+}
+
+/// Moves whole pixels of [size] bytes clockwise by [quarters] of a turn.
+Uint8List _turnBytes(Uint8List from, int w, int h, int size, int quarters) {
+  if (quarters == 0) return from;
+  final to = Uint8List(from.length);
+  final outW = quarters.isOdd ? h : w, outH = quarters.isOdd ? w : h;
+  // Where the first new pixel comes from, and the step to the next one.
+  final (start, stepX, stepY) = switch (quarters) {
+    1 => ((h - 1) * w, -w, 1),
+    2 => (h * w - 1, -1, -w),
+    _ => (w - 1, w, -1),
+  };
+  var o = 0;
+  for (var y = 0; y < outH; y++) {
+    var i = (start + y * stepY) * size;
+    for (var x = 0; x < outW; x++, i += stepX * size) {
+      for (var b = 0; b < size; b++) {
+        to[o++] = from[i + b];
+      }
+    }
+  }
+  return to;
 }
 
 /// Artwork as rows from top to bottom, already laid on white paper.
@@ -72,15 +159,16 @@ class _Rows {
 
 class _Cutter {
   _Cutter(this.layout, this.art)
-    : perMm = art.width / layout.artW,
+    : perMm = art.width / layout.boxSize.$1,
       _pixel = art.pixelBytes {
     final s = layout.sheet;
+    final (boxW, boxH) = layout.boxSize;
     _margin = (s.marginMm * perMm).round();
     final x = _place(
       layout.cols,
       s.cellW * perMm,
       art.width,
-      layout.artLeft * perMm,
+      (layout.artLeft + (layout.artW - boxW) / 2) * perMm,
     );
     _cutsX = x.$1;
     _artX = x.$2;
@@ -88,7 +176,7 @@ class _Cutter {
       layout.rows,
       s.cellH * perMm,
       art.height,
-      layout.artTop * perMm,
+      (layout.artTop + (layout.artH - boxH) / 2) * perMm,
     );
     _cutsY = y.$1;
     _artY = y.$2;
@@ -118,6 +206,11 @@ class _Cutter {
     final sinceBreak = Stopwatch()..start();
     final marks = layout.count > 1 && layout.sheet.marginMm >= 4;
     final gap = perMm.ceil();
+    // Cut lines lie just inside the white border, so they cover no art.
+    final cut = layout.count > 1 && layout.sheet.marginMm >= 1
+        ? math.min(_margin, math.max(1, (0.3 * perMm).round()))
+        : 0;
+    final dash = math.max(2, (cutDashMm * perMm).round());
     try {
       for (var r = 0; r < layout.rows; r++) {
         final cellH = _cutsY[r + 1] - _cutsY[r];
@@ -143,6 +236,22 @@ class _Cutter {
                   _margin + from - _cutsX[c],
                   to - from,
                 );
+              }
+            }
+            if (cut > 0) {
+              final end = page.width - _margin;
+              if (inCell && (y - _margin) ~/ dash % 2 == 0) {
+                page
+                  ..line(_margin - cut, _margin)
+                  ..line(end, end + cut);
+              }
+              final beside =
+                  y >= _margin - cut && y < _margin ||
+                  y >= _margin + cellH && y < _margin + cellH + cut;
+              if (beside) {
+                for (var x = _margin; x < end; x += 2 * dash) {
+                  page.line(x, math.min(x + dash, end));
+                }
               }
             }
             if (marks && !inCell) {
@@ -231,9 +340,9 @@ class _Page {
   void copy(Uint8List art, int from, int to, int count) =>
       _row.setRange(to * _pixel, (to + count) * _pixel, art, from * _pixel);
 
-  /// Part of a gray trim mark.
+  /// Part of a gray cut line or trim mark.
   void line(int from, int to) {
-    if (from < to) _row.fillRange(from * _pixel, to * _pixel, 115);
+    if (from < to) _row.fillRange(from * _pixel, to * _pixel, 95);
   }
 
   Future<void> write() {
@@ -271,16 +380,22 @@ _Rows _fromPixels(DecodedPixels px) {
   return _Rows(px.width, px.height, 3, 8, rows());
 }
 
-_Rows _fromSharpener(Sharpener s) {
+/// Artwork that [write] draws row by row.
+_Rows _drawn(
+  int width,
+  int height,
+  int channels,
+  void Function(int y, Uint8List row) write,
+) {
   Stream<Uint8List> rows() async* {
-    final row = Uint8List(s.width * s.channels);
-    for (var y = 0; y < s.height; y++) {
-      s.writeRow(y, row, 0);
+    final row = Uint8List(width * channels);
+    for (var y = 0; y < height; y++) {
+      write(y, row);
       yield row;
     }
   }
 
-  return _Rows(s.width, s.height, s.channels, 8, rows());
+  return _Rows(width, height, channels, 8, rows());
 }
 
 /// Reads the stored samples themselves, so 16-bit art and colour profiles come

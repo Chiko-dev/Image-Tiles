@@ -19,7 +19,7 @@ class SheetSlider extends StatelessWidget {
     final stops = plan?.stops ?? const <GridStop>[];
     final index = board.stopIndex;
     void go(int i) {
-      if (i != board.stopIndex || board.artW != stops[i].artW) {
+      if (i != board.stopIndex || !board.fills(i)) {
         board.fillStop(i);
       }
     }

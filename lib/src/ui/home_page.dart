@@ -8,11 +8,13 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../engine/export_name.dart';
 import '../engine/layout.dart';
 import '../engine/paper.dart';
+import '../engine/png_tiles.dart' show keepsPixels;
 import '../engine/source_image.dart';
 import '../platform/exports.dart' as exports;
 import '../platform/platform.dart' as platform;
 import 'artwork.dart';
 import 'board.dart';
+import 'board_painter.dart' show formatAngle;
 import 'board_view.dart';
 import 'close_up.dart';
 import 'export_sheets.dart';
@@ -187,6 +189,7 @@ class HomePageState extends State<HomePage> {
           size: formatSize(layout.artW, layout.artH, inches: _inches),
           artName: _baseName(art.name),
           sharpened: sharpen > 0,
+          exactPng: keepsPixels(layout),
           format: format,
           files: files,
           make: (f) => _makeFiles(art, layout, base, f, sharpen),
@@ -554,7 +557,10 @@ class HomePageState extends State<HomePage> {
           child: Text(
             board.art == null
                 ? 'No art yet'
-                : formatSize(board.artW, board.artH, inches: _inches),
+                : formatSize(board.artW, board.artH, inches: _inches) +
+                      (board.angle % 360 == 0
+                          ? ''
+                          : '  ${formatAngle(board.angle)}'),
             textAlign: TextAlign.right,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
