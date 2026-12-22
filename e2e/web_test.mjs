@@ -201,6 +201,27 @@ try {
 
   assert.equal((await save('Anna')).length, 2, 'a second export gets its own folder');
 
+  const strength = await page.locator('[aria-label*="Sharpen"], input[aria-label*="Sharpen"]').first().boundingBox();
+  const y = strength.y + strength.height / 2;
+  await page.mouse.move(strength.x + strength.width * 0.1, y);
+  await page.mouse.down();
+  await page.mouse.move(strength.x + strength.width * 0.4, y, { steps: 5 });
+  await page.mouse.move(strength.x + strength.width * 0.5, y, { steps: 5 });
+  await page.waitForTimeout(1200);
+  await shot('4-close-up');
+  await page.mouse.up();
+  const began = Date.now();
+  const [sharp] = await save('Cara');
+  assert.match(sharp.file, / sharpened\.pdf$/);
+  const [redrawn] = pdfImages(sharp.pdf);
+  const [, sharpW, sharpH] = redrawn.dict.match(/\/Width (\d+) \/Height (\d+)/).map(Number);
+  assert.ok(sharpW > W * 1.5, `sharpened to only ${sharpW} pixels wide`);
+  const channels = redrawn.dict.includes('/DeviceGray') ? 1 : 3;
+  assert.equal(inflateSync(redrawn.data).length, (sharpW * channels + 1) * sharpH);
+  console.log(`Sharpened: ${W}x${H} redrawn as ${sharpW}x${sharpH}, saved in ${Math.round((Date.now() - began) / 1000)} s, ${(sharp.pdf.length / 1e6).toFixed(1)} MB`);
+  await page.mouse.click(strength.x + 2, y);
+  await page.waitForTimeout(4000);
+
   await button('Exports').click();
   await page.waitForTimeout(1500);
   await shot('4-exports');

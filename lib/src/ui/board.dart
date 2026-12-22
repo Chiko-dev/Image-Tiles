@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 
 import '../engine/layout.dart';
 import '../engine/paper.dart';
+import '../engine/sharpen.dart';
 import 'artwork.dart';
 
 /// What the user is arranging: the paper, the artwork and its printed size.
@@ -12,6 +13,8 @@ class Board extends ChangeNotifier {
   Artwork? _art;
   GridPlan? _plan;
   double _artW = 0;
+
+  double _sharpen = 0;
 
   // Offset of the artwork's centre from the centre of the sheets.
   double _dx = 0;
@@ -30,6 +33,20 @@ class Board extends ChangeNotifier {
 
   /// Original pixels per printed inch.
   double get ppi => _art == null ? 0 : _art!.pixelW / (_artW / 25.4);
+
+  /// How firmly edges are redrawn on export, from 0 (off) to 1.
+  double get sharpen => _sharpen;
+
+  void setSharpen(double value) {
+    _sharpen = value;
+    notifyListeners();
+  }
+
+  /// Null when the art already has enough pixels for its printed size.
+  double? get sharpenFactorNow =>
+      _art == null ? null : sharpenFactor(_art!.pixelW, _art!.pixelH, _artW);
+
+  bool get canSharpen => sharpenFactorNow != null;
 
   TileLayout get layout => TileLayout(
     sheet: _sheet,

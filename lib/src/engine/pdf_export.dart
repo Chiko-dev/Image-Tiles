@@ -1,8 +1,10 @@
 import 'dart:convert';
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'layout.dart';
 import 'png_split.dart';
+import 'sharpen.dart';
 import 'source_image.dart';
 import 'zlib.dart';
 
@@ -23,12 +25,24 @@ class DecodedPixels {
 /// sheets cannot differ from the original or from each other.
 ///
 /// Give either a [source] or, for other formats, [decoded] pixels.
+///
+/// The one exception is [sharpen], from 0 (off) to 1, which people turn on
+/// themselves. It redraws [decoded] pixels with firmer edges for a big print.
 Future<Uint8List> exportPdf({
   required TileLayout layout,
   SourceImage? source,
   DecodedPixels? decoded,
+  double sharpen = 0,
 }) async {
   final pdf = _PdfFile();
+  final factor = sharpen > 0 && decoded != null
+      ? sharpenFactor(decoded.width, decoded.height, layout.artW)
+      : null;
+  if (factor != null) {
+    final image = await _addSharpened(pdf, decoded!, factor, sharpen);
+    _addPages(pdf, layout, image, 1);
+    return pdf.finish();
+  }
   final image = switch (source) {
     JpegSource s => await _addJpeg(pdf, s),
     PngSource s => await _addPng(pdf, s),
@@ -200,6 +214,61 @@ Future<int> _addPixels(_PdfFile pdf, DecodedPixels px) async {
       '$mask/Filter /FlateDecode',
     ),
     [packed],
+  );
+}
+
+/// Works in strips, because the finished picture can be hundreds of megabytes.
+Future<int> _addSharpened(
+  _PdfFile pdf,
+  DecodedPixels px,
+  double factor,
+  double strength,
+) async {
+  final s = Sharpener(
+    px.rgba,
+    px.width,
+    px.height,
+    factor: factor,
+    strength: strength,
+  );
+  final n = s.channels;
+  final stride = s.width * n;
+  final row = Uint8List(stride);
+  final packer = Deflater();
+  final sinceBreak = Stopwatch()..start();
+  const strip = 64;
+  for (var top = 0; top < s.height; top += strip) {
+    final rows = math.min(strip, s.height - top);
+    // PNG "Sub" rows: each value is the step from its neighbour, which packs
+    // far smaller than the values themselves.
+    final block = Uint8List(rows * (stride + 1));
+    for (var y = 0, o = 0; y < rows; y++) {
+      s.writeRow(top + y, row, 0);
+      block[o++] = 1;
+      for (var i = 0; i < n; i++) {
+        block[o++] = row[i];
+      }
+      for (var i = n; i < stride; i++) {
+        block[o++] = row[i] - row[i - n];
+      }
+    }
+    await packer.add(block);
+    // Lets a browser draw its progress ring now and then.
+    if (sinceBreak.elapsedMilliseconds > 250) {
+      await Future<void>.delayed(Duration.zero);
+      sinceBreak.reset();
+    }
+  }
+  return pdf.addStream(
+    _imageDict(
+      s.width,
+      s.height,
+      n == 1 ? '/DeviceGray' : '/DeviceRGB',
+      8,
+      '/Filter /FlateDecode /DecodeParms '
+      '<</Predictor 15 /Colors $n /BitsPerComponent 8 /Columns ${s.width}>>',
+    ),
+    [await packer.close()],
   );
 }
 

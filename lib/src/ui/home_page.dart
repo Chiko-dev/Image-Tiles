@@ -13,8 +13,10 @@ import '../platform/platform.dart' as platform;
 import 'artwork.dart';
 import 'board.dart';
 import 'board_view.dart';
+import 'close_up.dart';
 import 'export_sheets.dart';
 import 'paper_picker.dart';
+import 'sharpen_slider.dart';
 import 'sheet_slider.dart';
 import 'theme.dart';
 import 'tutorial.dart';
@@ -39,6 +41,10 @@ class HomePageState extends State<HomePage> {
   final _exportKey = GlobalKey();
   bool _teaching = false;
 
+  /// Whether the before and after close-up is on screen.
+  bool _comparing = false;
+  Timer? _compareEnd;
+
   /// Text of the blocking progress panel, or null when idle.
   String? _busy;
 
@@ -54,6 +60,7 @@ class HomePageState extends State<HomePage> {
 
   @override
   void dispose() {
+    _compareEnd?.cancel();
     board.dispose();
     super.dispose();
   }
@@ -121,6 +128,18 @@ class HomePageState extends State<HomePage> {
     setState(() => _teaching = false);
   }
 
+  void _compare(bool dragging) {
+    _compareEnd?.cancel();
+    if (dragging) {
+      setState(() => _comparing = true);
+    } else {
+      _compareEnd = Timer(
+        const Duration(seconds: 3),
+        () => setState(() => _comparing = false),
+      );
+    }
+  }
+
   // Exporting ---------------------------------------------------------------
 
   Rect get _exportAnchor {
@@ -133,13 +152,17 @@ class HomePageState extends State<HomePage> {
   Future<void> _export() async {
     final art = board.art!;
     final layout = board.layout;
+    final sharpen = board.canSharpen ? board.sharpen : 0.0;
     final name =
         '${_baseName(art.name)} - ${layout.cols}x${layout.rows} '
-        '${layout.sheet.paper.name}.pdf';
+        '${layout.sheet.paper.name}${sharpen > 0 ? ' sharpened' : ''}.pdf';
     final anchor = _exportAnchor;
     await _attempt(() async {
       final sheets = layout.count == 1 ? '1 sheet' : '${layout.count} sheets';
-      final pdf = await _whileBusy('Making $sheets', () => art.export(layout));
+      final pdf = await _whileBusy(
+        sharpen > 0 ? 'Sharpening $sheets' : 'Making $sheets',
+        () => art.export(layout, sharpen: sharpen),
+      );
       if (!mounted) return;
       final choice = await showPanel<ExportChoice>(
         context,
@@ -248,7 +271,7 @@ class HomePageState extends State<HomePage> {
         SnackBar(
           content: Text(message),
           // Above the controls, so that the exports button stays reachable.
-          margin: const EdgeInsets.fromLTRB(16, 0, 16, 124),
+          margin: const EdgeInsets.fromLTRB(16, 0, 16, 172),
         ),
       );
   }
@@ -281,13 +304,14 @@ class HomePageState extends State<HomePage> {
       backgroundColor: Tint.panel,
       title: Text('${board.ppi.round()} pixels per inch'),
       content: const Text(
-        'Your art is never resized or compressed. Every original pixel goes '
-        'to the printer.\n\n'
+        'Your art is never compressed, and every original pixel goes to the '
+        'printer as it is unless you turn on Sharpen.\n\n'
         'Printing bigger spreads those pixels over more paper. From 200 up '
         'looks sharp close by, 100 to 200 is fine for stencils, and below '
         '100 lines start to look soft.\n\n'
-        'For a sharper large print, use a bigger canvas in your art app and '
-        'open that export here.',
+        'The Sharpen slider redraws soft edges for large prints. It cannot add '
+        'detail that was never drawn, so a bigger canvas in your art app is '
+        'still the best way to a sharp large print.',
         style: TextStyle(height: 1.4),
       ),
       actions: [
@@ -310,7 +334,7 @@ class HomePageState extends State<HomePage> {
           children: [
             BoardView(
               board: board,
-              padding: safe + const EdgeInsets.fromLTRB(20, 72, 20, 144),
+              padding: safe + const EdgeInsets.fromLTRB(20, 72, 20, 192),
             ),
             SafeArea(
               child: ListenableBuilder(
@@ -323,6 +347,15 @@ class HomePageState extends State<HomePage> {
                       alignment: Alignment.bottomCenter,
                       child: _bottomBar(),
                     ),
+                    if (_comparing && board.canSharpen)
+                      Positioned(
+                        left: 12,
+                        right: 12,
+                        bottom: 184,
+                        child: IgnorePointer(
+                          child: Center(child: CloseUp(board: board)),
+                        ),
+                      ),
                   ],
                 ),
               ),
@@ -428,6 +461,7 @@ class HomePageState extends State<HomePage> {
                     ),
                     const SizedBox(height: 6),
                     SheetSlider(board: board),
+                    SharpenSlider(board: board, onDragging: _compare),
                   ],
                 ),
               ),

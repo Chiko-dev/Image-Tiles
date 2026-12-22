@@ -7,6 +7,7 @@ import 'package:image_tiles/main.dart';
 import 'package:image_tiles/src/platform/exports_io.dart';
 import 'package:image_tiles/src/ui/board_view.dart';
 import 'package:image_tiles/src/ui/home_page.dart';
+import 'package:image_tiles/src/ui/sharpen_slider.dart';
 import 'package:image_tiles/src/ui/sheet_slider.dart';
 import 'package:image_tiles/src/ui/tutorial.dart';
 import 'package:material_ui/material_ui.dart';
@@ -226,5 +227,29 @@ void main() {
     await settle();
     expect(find.text('Anna Kyiv - $day'), findsOneWidget);
     expect(find.text('Anna Kyiv - $day (2)'), findsOneWidget);
+  });
+
+  testWidgets('sharpening starts off and shows a close-up', (t) async {
+    final home = await start(t);
+    await t.pumpAndSettle();
+    final slider = find.byType(SharpenSlider);
+    home.board.fillStop(home.board.plan!.stops.length - 1);
+    await t.pumpAndSettle();
+    expect(home.board.canSharpen, isTrue);
+    expect(home.board.sharpen, 0);
+    expect(find.text('Off'), findsOneWidget);
+
+    final finger = await t.startGesture(t.getCenter(slider));
+    for (var i = 0; i < 4; i++) {
+      await finger.moveBy(const Offset(10, 0));
+    }
+    await t.pump();
+    expect(home.board.sharpen, greaterThan(0.4));
+    expect(find.text('Original'), findsOneWidget);
+    expect(find.text('Sharpened'), findsOneWidget);
+    await finger.up();
+    await t.pump(const Duration(seconds: 4));
+    expect(find.text('Sharpened'), findsNothing);
+    await t.pumpAndSettle();
   });
 }

@@ -1,10 +1,19 @@
+import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import '../engine/layout.dart';
 import '../engine/pdf_export.dart';
+import '../engine/sharpen.dart';
 import '../engine/source_image.dart';
 import '../platform/platform.dart' as platform;
+
+/// A small square of original pixels, as straight RGBA.
+class Detail {
+  const Detail(this.rgba, this.side);
+  final Uint8List rgba;
+  final int side;
+}
 
 /// An opened image: the untouched file plus a screen-sized preview of it.
 class Artwork {
@@ -53,21 +62,107 @@ class Artwork {
     }
   }
 
-  /// Makes the PDF with one page per sheet.
-  Future<Uint8List> export(TileLayout layout) async {
-    if (_source != null) return platform.makePdf(layout, _source, null);
+  /// Makes the PDF with one page per sheet. With [sharpen] at 0, or when the
+  /// art has enough pixels for this size, it holds the original pixels.
+  Future<Uint8List> export(TileLayout layout, {double sharpen = 0}) async {
+    final redraw =
+        sharpen > 0 && sharpenFactor(pixelW, pixelH, layout.artW) != null;
+    if (_source != null && !redraw) {
+      return platform.makePdf(layout, _source, null, 0);
+    }
+    final tooLarge = redraw && _source != null ? _tooLargeToSharpen : _tooLarge;
     final DecodedPixels pixels;
     try {
       pixels = await platform.decodeFull(_bytes);
     } on Object {
-      throw const ImageProblem(_tooLarge);
+      throw ImageProblem(tooLarge);
     }
     // Never export a picture the device quietly shrank to fit its limits.
     if (pixels.width != pixelW || pixels.height != pixelH) {
-      throw const ImageProblem(_tooLarge);
+      throw ImageProblem(tooLarge);
     }
-    return platform.makePdf(layout, null, pixels);
+    return platform.makePdf(layout, null, pixels, redraw ? sharpen : 0);
   }
+
+  /// The square with the most line work in it, for a close-up.
+  Future<Detail> detail() async {
+    final side = math.min(72, math.min(preview.width, preview.height));
+    // A small copy is enough to find where the lines are.
+    final scale = math.min(1.0, 256 / math.max(preview.width, preview.height));
+    final w = math.max(1, (preview.width * scale).round());
+    final h = math.max(1, (preview.height * scale).round());
+    final small = await _pixels(
+      ui.Rect.fromLTWH(
+        0,
+        0,
+        preview.width.toDouble(),
+        preview.height.toDouble(),
+      ),
+      w,
+      h,
+    );
+    double shade(int x, int y) {
+      final i = (y * w + x) * 4;
+      final a = small[i + 3] / 255;
+      return (small[i] + small[i + 1] + small[i + 2]) / 3 * a + 255 * (1 - a);
+    }
+
+    final cell = math.max(2, (side * scale).ceil());
+    var best = -1.0;
+    var left = 0, top = 0;
+    for (var y0 = 0; y0 + cell <= h; y0 += cell) {
+      for (var x0 = 0; x0 + cell <= w; x0 += cell) {
+        var steps = 0.0;
+        for (var y = y0; y < y0 + cell - 1; y++) {
+          for (var x = x0; x < x0 + cell - 1; x++) {
+            final v = shade(x, y);
+            steps += (v - shade(x + 1, y)).abs() + (v - shade(x, y + 1)).abs();
+          }
+        }
+        if (steps > best) {
+          best = steps;
+          left = (x0 / scale).round();
+          top = (y0 / scale).round();
+        }
+      }
+    }
+    left = math.min(left, preview.width - side);
+    top = math.min(top, preview.height - side);
+    final area = ui.Rect.fromLTWH(
+      left.toDouble(),
+      top.toDouble(),
+      side.toDouble(),
+      side.toDouble(),
+    );
+    return Detail(await _pixels(area, side, side), side);
+  }
+
+  Future<Uint8List> _pixels(ui.Rect from, int w, int h) async {
+    final recorder = ui.PictureRecorder();
+    ui.Canvas(recorder).drawImageRect(
+      preview,
+      from,
+      ui.Rect.fromLTWH(0, 0, w.toDouble(), h.toDouble()),
+      ui.Paint()
+        ..filterQuality = from.width > w
+            ? ui.FilterQuality.medium
+            : ui.FilterQuality.none,
+    );
+    final picture = recorder.endRecording();
+    final image = await picture.toImage(w, h);
+    picture.dispose();
+    try {
+      final data = await image.toByteData(
+        format: ui.ImageByteFormat.rawStraightRgba,
+      );
+      return data!.buffer.asUint8List();
+    } finally {
+      image.dispose();
+    }
+  }
+
+  static const _tooLargeToSharpen =
+      'This image is too large to sharpen on this device. Slide Sharpen to Off to export the original.';
 
   static const _tooLarge =
       'This image is too large in its current format. Export it as PNG or JPEG and try again.';

@@ -17,6 +17,11 @@ stays on your device; the page never uploads it.
 3. Press Export, enter the client's name and the tattoo date, then save, print or
    share. You get one PDF with one page per sheet.
 
+The Sharpen slider is off at the start, and then the PDF holds the original
+pixels. Turned up, it redraws large prints at up to 300 pixels per inch with firm
+edges. Lines keep their width and soft shading stays as it is, but it cannot add
+detail that was never drawn.
+
 Every saved export gets its own folder, such as `Anna - 2026-12-24`, inside the
 export folder you pick with the button next to Export. The folder button beside
 the slider lists them. Safari cannot write to a folder, so on an iPad the website

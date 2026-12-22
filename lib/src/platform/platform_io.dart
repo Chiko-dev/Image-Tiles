@@ -93,8 +93,14 @@ Future<Uint8List> makePdf(
   TileLayout layout,
   SourceImage? source,
   DecodedPixels? decoded,
+  double sharpen,
 ) => Isolate.run(
-  () => exportPdf(layout: layout, source: source, decoded: decoded),
+  () => exportPdf(
+    layout: layout,
+    source: source,
+    decoded: decoded,
+    sharpen: sharpen,
+  ),
 );
 
 /// Opens the system print dialog with the finished file, unchanged.

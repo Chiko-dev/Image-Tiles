@@ -112,10 +112,16 @@ Future<Uint8List> makePdf(
   TileLayout layout,
   SourceImage? source,
   DecodedPixels? decoded,
+  double sharpen,
 ) async {
   // Let the progress panel appear before the work starts.
   await Future<void>.delayed(const Duration(milliseconds: 60));
-  return exportPdf(layout: layout, source: source, decoded: decoded);
+  return exportPdf(
+    layout: layout,
+    source: source,
+    decoded: decoded,
+    sharpen: sharpen,
+  );
 }
 
 Future<void> printPdf(Uint8List pdf, String name, ui.Rect anchor) =>
