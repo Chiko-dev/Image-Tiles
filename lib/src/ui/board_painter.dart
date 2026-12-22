@@ -45,6 +45,7 @@ class BoardPainter extends CustomPainter {
     required this.frame,
     required this.area,
     this.image,
+    this.guides,
     this.showOutline = true,
     super.repaint,
   });
@@ -55,6 +56,9 @@ class BoardPainter extends CustomPainter {
   final Rect area;
   final ui.Image? image;
   final bool showOutline;
+
+  /// Whether to mark the middle from top to bottom, and from side to side.
+  final ValueGetter<(bool, bool)>? guides;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -82,6 +86,17 @@ class BoardPainter extends CustomPainter {
         _paintSheet(canvas, f, page, col, row, k, presence);
       }
     }
+    final (upright, level) = guides?.call() ?? (false, false);
+    final board = Rect.fromCenter(
+      center: area.center,
+      width: f.cols * stepX - BoardFrame.gap,
+      height: f.rows * stepY - BoardFrame.gap,
+    ).inflate(10);
+    final line = Paint()
+      ..strokeWidth = 2
+      ..color = Tint.accent;
+    if (upright) canvas.drawLine(board.topCenter, board.bottomCenter, line);
+    if (level) canvas.drawLine(board.centerLeft, board.centerRight, line);
   }
 
   void _paintSheet(

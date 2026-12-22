@@ -20,6 +20,10 @@ class Board extends ChangeNotifier {
   double _dx = 0;
   double _dy = 0;
 
+  // Where the finger has pulled it, before snapping to the middle.
+  double _pullX = 0;
+  double _pullY = 0;
+
   Sheet get sheet => _sheet;
   Artwork? get art => _art;
   GridPlan? get plan => _plan;
@@ -98,20 +102,37 @@ class Board extends ChangeNotifier {
 
   /// Slides the art within its sheets. It can never leave them, so no part of
   /// it can go missing from the print.
-  void moveBy(double dx, double dy) {
+  ///
+  /// Within [snap] of the middle it stays exactly centred, separately sideways
+  /// and up and down.
+  void moveBy(double dx, double dy, {double snap = 0}) {
     if (_plan == null) return;
-    _dx += dx;
-    _dy += dy;
-    _clampOffset();
+    final (roomX, roomY) = _rooms;
+    _pullX = (_pullX + dx).clamp(-roomX, roomX);
+    _pullY = (_pullY + dy).clamp(-roomY, roomY);
+    _dx = _pullX.abs() < snap ? 0 : _pullX;
+    _dy = _pullY.abs() < snap ? 0 : _pullY;
     notifyListeners();
   }
 
+  /// Starts a new move from where the art is now.
+  void startMove() {
+    _pullX = _dx;
+    _pullY = _dy;
+  }
+
+  /// Whether the art is exactly in the middle, and could be elsewhere.
+  bool get centeredX => _plan != null && _dx == 0 && _rooms.$1 > 0.5;
+  bool get centeredY => _plan != null && _dy == 0 && _rooms.$2 > 0.5;
+
   void _clampOffset() {
-    final roomX = _room(cols * _sheet.cellW - _artW);
-    final roomY = _room(rows * _sheet.cellH - artH);
+    final (roomX, roomY) = _rooms;
     _dx = _dx.clamp(-roomX, roomX);
     _dy = _dy.clamp(-roomY, roomY);
   }
+
+  (double, double) get _rooms =>
+      (_room(cols * _sheet.cellW - _artW), _room(rows * _sheet.cellH - artH));
 
   static double _room(double slack) => slack > 0 ? slack / 2 : 0;
 

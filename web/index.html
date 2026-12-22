@@ -29,6 +29,34 @@
     for (const type of ['gesturestart', 'gesturechange'])
       document.addEventListener(type, (e) => e.preventDefault(), { passive: false });
   </script>
-  <script src="flutter_bootstrap.js" async></script>
+  <script>
+    {{flutter_js}}
+    {{flutter_build_config}}
+    // tool/stamp_web.sh fills this in. Every build lives in a folder of its own,
+    // so a browser can never mix an old copy with a new one.
+    const build = 'dev';
+
+    /** Reloads once if this page is an older, stored copy. */
+    async function isCurrent() {
+      if (build === 'dev') return true;
+      try {
+        const reply = await fetch('build.txt?' + Date.now(), { cache: 'no-store', signal: AbortSignal.timeout(3000) });
+        const latest = (await reply.text()).trim();
+        if (!reply.ok || latest === build || sessionStorage.getItem('updated') === latest) return true;
+        sessionStorage.setItem('updated', latest);
+        await fetch(location.href, { cache: 'reload' });
+        location.reload();
+        return false;
+      } catch {
+        return true; // Offline or slow: use what is here.
+      }
+    }
+
+    isCurrent().then((current) => {
+      if (!current) return;
+      const base = build === 'dev' ? {} : { entrypointBaseUrl: `build-${build}/`, assetBase: `build-${build}/` };
+      _flutter.loader.load({ config: base });
+    });
+  </script>
 </body>
 </html>

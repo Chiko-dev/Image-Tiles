@@ -13,8 +13,8 @@ import 'glide.dart';
 /// Shows the sheets and handles touch.
 ///
 /// Two fingers or a mouse wheel change the printed size, one finger or a mouse
-/// drag slides the art. Twisting is
-/// ignored, so the art always stays upright.
+/// drag slides the art, which snaps to the middle. Twisting is ignored, so the
+/// art always stays upright.
 class BoardView extends StatefulWidget {
   const BoardView({super.key, required this.board, required this.padding});
 
@@ -40,6 +40,7 @@ class BoardViewState extends State<BoardView>
 
   int _fingers = 0;
   bool _pinched = false;
+  bool _moving = false;
   double _startW = 0;
   int _count = 1;
   bool _reduceMotion = false;
@@ -132,7 +133,11 @@ class BoardViewState extends State<BoardView>
 
   void _fingersChanged(int change) {
     _fingers = math.max(0, _fingers + change);
-    if (_fingers == 0) _pinched = false;
+    if (_fingers == 0) {
+      _pinched = false;
+      _moving = false;
+      _repaint.ping();
+    }
     if (_fingers > 1) _pinched = true;
   }
 
@@ -166,13 +171,25 @@ class BoardViewState extends State<BoardView>
     });
   }
 
+  /// How close to the middle the art snaps, in screen pixels.
+  static const _snapPixels = 14.0;
+
   void _onScaleUpdate(ScaleUpdateDetails d, Size area) {
     if (d.pointerCount >= 2) {
       _board.resize(_startW * d.scale);
     } else if (!_pinched) {
       // Lifting one finger after a pinch must not nudge the art.
       final k = frame.scaleIn(area);
-      _board.moveBy(d.focalPointDelta.dx / k, d.focalPointDelta.dy / k);
+      final wasX = _board.dx == 0, wasY = _board.dy == 0;
+      _moving = true;
+      _board.moveBy(
+        d.focalPointDelta.dx / k,
+        d.focalPointDelta.dy / k,
+        snap: _snapPixels / k,
+      );
+      if ((!wasX && _board.dx == 0) || (!wasY && _board.dy == 0)) {
+        HapticFeedback.selectionClick();
+      }
     }
   }
 
@@ -187,7 +204,10 @@ class BoardViewState extends State<BoardView>
         onPointerCancel: (_) => _fingersChanged(-1),
         child: GestureDetector(
           behavior: HitTestBehavior.opaque,
-          onScaleStart: (_) => _startW = _board.artW,
+          onScaleStart: (_) {
+            _startW = _board.artW;
+            _board.startMove();
+          },
           onScaleUpdate: (d) => _onScaleUpdate(d, area.size),
           child: ListenableBuilder(
             listenable: _board,
@@ -204,6 +224,10 @@ class BoardViewState extends State<BoardView>
                 size: Size.infinite,
                 painter: BoardPainter(
                   frame: () => frame,
+                  guides: () => (
+                    _moving && _board.centeredX,
+                    _moving && _board.centeredY,
+                  ),
                   area: area,
                   image: _board.art?.preview,
                   repaint: _repaint,

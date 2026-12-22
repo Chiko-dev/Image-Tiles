@@ -73,5 +73,5 @@ Needs Flutter 3.50.4.
 
 `lib/src/engine` has the layout maths and PDF writer and does not depend on the
 interface in `lib/src/ui`. `lib/src/platform` holds what differs between the apps
-and the website. `e2e/web_test.mjs` tests the website in a real browser. `android/app/sideload.keystore` only signs test builds;
+and the website. `e2e/web_test.mjs` and `e2e/update_test.mjs` test the website in a real browser, after `tool/stamp_web.sh`. `android/app/sideload.keystore` only signs test builds;
 create a private key before publishing to Google Play.

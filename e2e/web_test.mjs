@@ -260,6 +260,12 @@ try {
   }
   await page.waitForTimeout(1500);
   await shot('5-scrolled');
+  await page.mouse.down();
+  await page.mouse.move(size.width / 2 + 60, 580, { steps: 6 });
+  await page.mouse.move(size.width / 2 + 6, 527, { steps: 6 });
+  await page.waitForTimeout(700);
+  await shot('6-centred');
+  await page.mouse.up();
   const [second] = await save('Bo');
   assert.ok(second.pdf.toString('latin1').split('/Type /Page ').length > 3, 'scrolling did not add sheets');
   assert.ok(pdfImages(second.pdf)[0].data.equals(jpeg), 'JPEG bytes changed');

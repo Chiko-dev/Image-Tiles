@@ -264,4 +264,37 @@ void main() {
     expect(find.text('Sharpened'), findsNothing);
     await t.pumpAndSettle();
   });
+
+  testWidgets('art moved close to the middle snaps to it', (t) async {
+    final home = await start(t);
+    final board = home.board;
+    board.resize(board.plan!.stops[1].artW * 0.7);
+    await t.pumpAndSettle();
+
+    // Small steps, as from a real finger. The first ones only start the drag.
+    Future<void> drag(Offset total) async {
+      final finger = await t.startGesture(t.getCenter(find.byType(BoardView)));
+      await finger.moveBy(const Offset(0, 30));
+      await finger.moveBy(const Offset(0, -30));
+      for (var i = 0; i < 20; i++) {
+        await finger.moveBy(total / 20);
+      }
+      await finger.up();
+      await t.pumpAndSettle();
+    }
+
+    await drag(const Offset(8, -6));
+    expect((board.dx, board.dy), (0, 0));
+
+    await drag(const Offset(40, 5));
+    expect(board.dx, greaterThan(0));
+    expect(board.dy, 0);
+
+    final away = board.dx;
+    await drag(const Offset(-4, 0));
+    expect(board.dx, inExclusiveRange(0, away));
+    await drag(const Offset(-30, 0));
+    expect(board.dx, 0);
+    expect(board.centeredX, isTrue);
+  });
 }
