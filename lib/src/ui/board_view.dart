@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
@@ -140,10 +141,17 @@ class BoardViewState extends State<BoardView>
   double _wheelW = 0;
   double _wheelResult = 0;
 
+  /// Browsers report a wheel notch in page pixels, but outside macOS Flutter
+  /// takes them for screen pixels, so display scaling would weaken the wheel.
+  double get _wheelScale =>
+      kIsWeb && defaultTargetPlatform != TargetPlatform.macOS
+      ? MediaQuery.devicePixelRatioOf(context)
+      : 1;
+
   void _onSignal(PointerSignalEvent event) {
     final zoom = switch (event) {
       PointerScrollEvent e => math.exp(
-        -e.scrollDelta.dy.clamp(-400, 400) / 700,
+        -(e.scrollDelta.dy * _wheelScale).clamp(-400, 400) / 700,
       ),
       PointerScaleEvent e => e.scale,
       _ => null,
